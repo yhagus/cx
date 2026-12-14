@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,9 @@ import (
 	"syscall"
 	"time"
 )
+
+//go:embed THIRD_PARTY_LICENSE
+var thirdPartyLicense string
 
 const help = `cx 0.1.0 · Codex profiles for macOS
 
@@ -32,7 +36,8 @@ cx checkpoint TASK       Save a local note from stdin, end with EOF
 cx recover TASK          Preview a saved note
 cx handoff TASK          Review before starting a new thread
 cx forget TASK           Delete a saved note
-cx config | doctor       Create preferences or inspect setup`
+cx config | doctor       Create preferences or inspect setup
+cx --licenses            Show third-party license terms`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -42,6 +47,10 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "--licenses" {
+		_, err := fmt.Print(thirdPartyLicense)
+		return err
+	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "help" || args[0] == "-h") {
 		fmt.Println(help)
 		return nil

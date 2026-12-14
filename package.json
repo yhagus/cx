@@ -1,6 +1,7 @@
 {
   "name": "cx-codex-macos",
   "version": "0.1.0",
+  "repository": {"type": "git", "url": "git+https://github.com/yhagus/cx.git"},
   "license": "MIT-0",
   "description": "Native macOS terminal companion for Codex",
   "os": ["darwin"],

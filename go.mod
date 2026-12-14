@@ -1,4 +1,4 @@
-module cx
+module github.com/yhagus/cx
 
 go 1.26.1
 

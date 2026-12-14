@@ -9,7 +9,8 @@ export CX_URL="file://$base/bin/cx"
 export CX_SHA256=$(shasum -a 256 bin/cx | cut -d ' ' -f1)
 sh install.sh
 cmp bin/cx "$HOME/.local/bin/cx"
-pkg=$(echo "$base"/dist/*.tgz)
+pkg="$base/dist/cx-codex-macos.tgz"
+bin/cx --licenses | cmp - THIRD_PARTY_LICENSE
 for tool in npm yarn pnpm bun; do
  mkdir "$work/$tool"
  cd "$work/$tool"

@@ -2,27 +2,35 @@
 
 A small Go companion for the official Codex CLI on Apple Silicon Macs. A package manager can install the binary. Running it requires no JavaScript runtime. Install Codex separately.
 
-## Local installation
+## Install
 
-From this checkout, choose one method. The tarball has no dependencies or install scripts. No public package or remote installer has been published.
+Choose one method on macOS with Apple Silicon. Install the official Codex CLI separately.
 
-```sh
-npm install -g ./dist/cx-codex-macos-0.1.0.tgz
-# or
-pnpm add -g ./dist/cx-codex-macos-0.1.0.tgz
-# or
-bun add -g ./dist/cx-codex-macos-0.1.0.tgz
-# or, with Yarn Classic
-yarn global add "file:$PWD/dist/cx-codex-macos-0.1.0.tgz"
-```
-
-For curl, use the local release with its recorded digest. The installer writes to ~/.local/bin by default. Set CX_BIN_DIR to change it.
+### curl
 
 ```sh
-CX_URL="file://$PWD/bin/cx" CX_SHA256="$(awk '$2=="bin/cx"{print $1}' dist/SHA256SUMS)" sh install.sh
+curl -fsSL https://github.com/yhagus/cx/releases/latest/download/install.sh | sh
 ```
 
-For an HTTPS release, supply CX_URL and a trusted CX_SHA256. Avoid overwriting an unrelated command named cx. The local smoke test exercises project-local installs in temporary directories.
+The latest stable GitHub release includes an installer pinned to that release's binary and SHA-256 digest. It replaces `cx` in `~/.local/bin` by default. To change the directory, replace `| sh` with `| CX_BIN_DIR=/your/path sh`. Make sure the directory is on your PATH.
+
+### Go
+
+```sh
+go install github.com/yhagus/cx@latest
+```
+
+This builds from source with Go 1.26.1 or newer. Add the directory from `go env GOBIN` to your PATH. If empty, use `$(go env GOPATH)/bin`.
+
+### npm
+
+```sh
+npm install -g https://github.com/yhagus/cx/releases/latest/download/cx-codex-macos.tgz
+```
+
+The package contains the same native binary as the curl installer. It has no install scripts or runtime dependencies.
+
+Run `cx --help` to check the installed version. The prebuilt binary is not notarized by Apple.
 
 ## First run
 
@@ -56,7 +64,7 @@ A checkpoint replaces the previous note for that task in that exact directory. I
 
 ## Development
 
-Run go test -race ./... and go vet ./... then sh build.sh and sh smoke.sh. The latter needs curl, npm, Yarn Classic, pnpm and Bun. The build produces bin/cx, an npm tarball and SHA-256 digests under dist. The release is local and has no Apple notarization.
+Run go test -race ./... and go vet ./... then sh build.sh and sh smoke.sh. The latter needs curl, npm, Yarn Classic, pnpm and Bun. The build writes the release binary, installer, npm tarball and SHA-256 digests to dist/. Run cx --licenses to read the bundled third-party notice.
 
 Live verification covered quota retrieval for one account and signed-out isolation with temporary homes. Multiple concurrent authenticated profiles and uninterrupted ChatGPT Remote Control still require a paired-device test. cx never requests pairing changes or desktop logout. Its desktop label does not report pairing health.
 
