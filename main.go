@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const help = `cx 0.1.0 · Codex profiles for macOS
+
+cx                       Interactive dashboard
+cx add NAME              Register an empty profile
+cx login NAME            Sign in through Codex (secondary profiles only)
+cx use NAME              Select for future launches
+cx up|down NAME          Move one position
+cx restore NAME          Register a previously removed profile
+cx remove NAME           Unregister, keeping files
+cx run                   Start Codex in this directory
+cx resume                Open Codex's thread picker for the selected profile
+cx accounts | status     Cached listing or compact prompt
+cx quota                 Refresh via Codex
+cx watch                 Optional foreground quota refresh every 15 minutes
+cx checkpoint TASK       Save a local note from stdin, end with EOF
+cx recover TASK          Preview a saved note
+cx handoff TASK          Review before starting a new thread
+cx forget TASK           Delete a saved note
+cx config | doctor       Create preferences or inspect setup`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "cx:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "help" || args[0] == "-h") {
+		fmt.Println(help)
+		return nil
+	}
+	s, err := load()
+	if err != nil {
+		return err
+	}
+	in := bufio.NewScanner(os.Stdin)
+	if len(args) == 0 {
+		if terminal(os.Stdout) {
+			s.show(false)
+			fmt.Println("Refreshing quota…")
+		}
+		if err = s.refresh(context.Background()); err != nil {
+			return err
+		}
+		return dashboard(context.Background(), in)
+	}
+	if len(args) == 2 {
+		op, name := args[0], args[1]
+		if !valid.MatchString(name) {
+			return errors.New("invalid name")
+		}
+		switch op {
+		case "add", "restore", "use", "remove", "up", "down":
+			return edit(op, name)
+		case "login":
+			if name == primary || s.index(name) < 0 {
+				return errors.New("login requires a registered secondary alias")
+			}
+			if err := change(func(current *state) error {
+				i := current.index(name)
+				if i < 0 {
+					return errors.New("unknown alias")
+				}
+				current.Accounts[i] = account{Name: name}
+				return nil
+			}); err != nil {
+				return err
+			}
+			return s.launch(name, "login")
+		case "checkpoint", "recover", "handoff", "forget":
+			return s.note(op, name, in)
+		}
+	}
+	if len(args) != 1 {
+		return errors.New("see cx --help")
+	}
+	switch args[0] {
+	case "accounts", "status":
+		s.show(args[0] == "status")
+	case "quota":
+		if err = s.refresh(context.Background()); err != nil {
+			return err
+		}
+		return run([]string{"accounts"})
+	case "run":
+		return s.launch(s.Selected)
+	case "resume":
+		return s.launch(s.Selected, "resume")
+	case "watch":
+		return watch()
+	case "config":
+		path := filepath.Join(s.root, "config.toml")
+		if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			err = write(path, []byte(defaults))
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Println(path)
+	case "doctor":
+		path, err := exec.LookPath("codex")
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Codex %s\nSelected %s\nProfile %s\nDesktop pairing unverified · no pairing changes requested\n", path, s.Selected, s.profile(s.Selected))
+	default:
+		return errors.New("see cx --help")
+	}
+	return nil
+}
+
+func (s *state) launch(name string, args ...string) error {
+	path, err := exec.LookPath("codex")
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, append([]string{"codex"}, args...), s.environment(name))
+}
+
+func (s *state) note(op, task string, in *bufio.Scanner) error {
+	path := s.notePath(task)
+	switch op {
+	case "forget":
+		return os.Remove(path)
+	case "checkpoint":
+		fmt.Fprintln(os.Stderr, "Enter a non-sensitive task summary. End with Ctrl-D.")
+		var b strings.Builder
+		for in.Scan() {
+			b.WriteString(in.Text())
+			b.WriteByte('\n')
+			if b.Len() > 16384 {
+				return errors.New("checkpoint exceeds 16 KiB")
+			}
+		}
+		if err := in.Err(); err != nil {
+			return err
+		}
+		return s.saveNote(task, b.String())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	fmt.Println(task, info.ModTime().Format(time.RFC3339))
+	fmt.Print(string(data))
+	if op == "recover" {
+		return nil
+	}
+	if !terminal(os.Stdin) || !terminal(os.Stdout) {
+		return errors.New("review requires a terminal")
+	}
+	fmt.Printf("Send this note to a new %s thread? Type yes: ", s.Selected)
+	if !in.Scan() || in.Text() != "yes" {
+		return in.Err()
+	}
+	return s.launch(s.Selected, "Continue from this reviewed task summary:\n"+string(data))
+}
+
+func watch() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for {
+		s, err := load()
+		if err != nil {
+			return err
+		}
+		if err = s.refresh(ctx); err != nil && ctx.Err() == nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}

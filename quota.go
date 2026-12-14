@@ -1,0 +1,186 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+	"time"
+	"unicode"
+)
+
+type window struct {
+	Used    float64 `json:"usedPercent"`
+	Minutes int64   `json:"windowDurationMins"`
+	Reset   int64   `json:"resetsAt"`
+}
+
+type limits struct {
+	Primary, Secondary *window
+	Plan               string `json:"planType"`
+	Reached            string `json:"rateLimitReachedType"`
+}
+
+type account struct {
+	Name    string
+	Checked int64
+	Failed  bool
+	Limits  limits
+}
+
+func (a account) windows() []window {
+	var out []window
+	for _, w := range []*window{a.Limits.Primary, a.Limits.Secondary} {
+		if w != nil {
+			out = append(out, *w)
+		}
+	}
+	return out
+}
+
+func (a account) stale(t time.Time) bool {
+	age := t.Unix() - a.Checked
+	if a.Failed || age < 0 || age >= 900 {
+		return true
+	}
+	for _, w := range a.windows() {
+		if w.Reset <= t.Unix() || w.Minutes <= 0 || w.Used < 0 || w.Used > 100 {
+			return true
+		}
+	}
+	return false
+}
+
+func (a account) available(t time.Time) bool {
+	if a.stale(t) || len(a.windows()) == 0 || a.Limits.Reached != "" {
+		return false
+	}
+	for _, w := range a.windows() {
+		if w.Used >= 100 {
+			return false
+		}
+	}
+	return true
+}
+
+type rpc struct {
+	in  io.Writer
+	out *bufio.Scanner
+}
+
+func (r rpc) call(id int, method string, params any, result any) error {
+	if err := json.NewEncoder(r.in).Encode(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+		return err
+	}
+	for r.out.Scan() {
+		var msg struct {
+			ID     int
+			Result json.RawMessage
+			Error  json.RawMessage
+		}
+		if err := json.Unmarshal(r.out.Bytes(), &msg); err != nil {
+			return err
+		}
+		if msg.ID != id {
+			continue
+		}
+		if len(msg.Error) > 0 || len(msg.Result) == 0 || string(msg.Result) == "null" {
+			return fmt.Errorf("%s unavailable", method)
+		}
+		return json.Unmarshal(msg.Result, result)
+	}
+	if err := r.out.Err(); err != nil {
+		return err
+	}
+	return io.ErrUnexpectedEOF
+}
+
+func (s *state) readQuota(ctx context.Context, name string) (limits, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "codex", "app-server")
+	cmd.Env = s.environment(name)
+	cmd.Dir = s.profile(name)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return limits{}, "", err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return limits{}, "", err
+	}
+	if err = cmd.Start(); err != nil {
+		return limits{}, "", err
+	}
+	defer func() { in.Close(); cancel(); _ = cmd.Wait() }()
+	r := rpc{in, bufio.NewScanner(out)}
+	r.out.Buffer(nil, 2<<20)
+	var init json.RawMessage
+	if err = r.call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "cx", "version": "0.1.0"}}, &init); err != nil {
+		return limits{}, "", err
+	}
+	if _, err = fmt.Fprintln(in, `{"method":"initialized"}`); err != nil {
+		return limits{}, "", err
+	}
+	var user struct {
+		Account *struct{ Email, PlanType, Type string }
+	}
+	if err = r.call(2, "account/read", map[string]bool{"refreshToken": false}, &user); err != nil {
+		return limits{}, "", err
+	}
+	if user.Account == nil || user.Account.Type != "chatgpt" {
+		return limits{}, "", errors.New("ChatGPT sign-in required")
+	}
+	var q struct{ RateLimits limits }
+	if err = r.call(3, "account/rateLimits/read", nil, &q); err != nil {
+		return limits{}, "", err
+	}
+	if q.RateLimits.Primary == nil && q.RateLimits.Secondary == nil {
+		return limits{}, "", errors.New("no quota windows reported")
+	}
+	q.RateLimits.Plan = user.Account.PlanType
+	return q.RateLimits, user.Account.Email, nil
+}
+
+func (s *state) refresh(ctx context.Context) error {
+	for _, a := range s.Accounts {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		l, email, err := s.readQuota(ctx, a.Name)
+		if err != nil {
+			fmt.Printf("%s · %v\n", a.Name, err)
+		} else if s.prefs.Dashboard.ShowEmail {
+			fmt.Println(a.Name, clean(email))
+		}
+		if e := change(func(current *state) error {
+			i := current.index(a.Name)
+			if i < 0 {
+				return nil
+			}
+			row := &current.Accounts[i]
+			row.Failed = err != nil
+			if err == nil {
+				row.Checked = time.Now().Unix()
+				row.Limits = l
+			}
+			return nil
+		}); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
+}

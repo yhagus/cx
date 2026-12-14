@@ -1,0 +1,10 @@
+{
+  "name": "cx-codex-macos",
+  "version": "0.1.0",
+  "license": "MIT-0",
+  "description": "Native macOS terminal companion for Codex",
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "bin": {"cx": "bin/cx"},
+  "files": ["bin/cx", "THIRD_PARTY_LICENSE"]
+}
