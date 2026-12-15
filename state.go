@@ -198,7 +198,6 @@ func edit(op, name string) error {
 				}
 			}
 			s.Accounts = append(s.Accounts, account{Name: name})
-			fmt.Println("Sign in with cx login", name)
 			return nil
 		}
 		if i < 0 {

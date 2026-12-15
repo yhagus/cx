@@ -125,7 +125,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 			err = s.refresh(ctx)
 		case "use", "up", "down", "add":
 			if len(args) == 2 {
-				err = edit(args[0], args[1])
+				err = run(args)
 			} else {
 				err = errors.New("expected an alias")
 			}

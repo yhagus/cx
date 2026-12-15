@@ -43,11 +43,12 @@ The npm package bundles all six native binaries. A Node.js launcher selects one 
 ```sh
 cx doctor
 cx add work
-cx login work
 cx quota
 cx use work
 cx run
 ```
+
+`cx add work` creates the profile and starts Codex sign-in. If sign-in fails or you cancel, retry with `cx login work`. Use `cx use work` to select it for future launches.
 
 The reserved desktop alias points to ~/.codex. New aliases receive their own Codex home under ~/.cx/profiles. Codex handles login and renewal. An alias labels a profile and does not verify the account you choose in the browser. Run cx config and enable show_email to see the signed-in email during a successful refresh. Avoid enabling it in shared terminals or logs.
 

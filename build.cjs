@@ -33,4 +33,6 @@ for (const file of ['install.sh', 'install.ps1']) {
 execFileSync('npm', ['pack', '--pack-destination', 'dist'], { stdio: 'inherit', shell: process.platform === 'win32' })
 renameSync(`dist/${name}-${version}.tgz`, 'dist/cx-codex.tgz')
 record('cx-codex.tgz')
+copyFileSync('dist/cx-codex.tgz', 'dist/cx-codex-macos.tgz')
+record('cx-codex-macos.tgz')
 writeFileSync('dist/SHA256SUMS', Object.entries(hashes).map(([file, hash]) => hash + '  ' + file + '\n').join(''))

@@ -120,7 +120,7 @@ func (s *state) readQuota(ctx context.Context, name string) (limits, string, err
 	r := rpc{in, bufio.NewScanner(out)}
 	r.out.Buffer(nil, 2<<20)
 	var init json.RawMessage
-	if err = r.call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "cx", "version": "0.1.1"}}, &init); err != nil {
+	if err = r.call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "cx", "version": "0.1.2"}}, &init); err != nil {
 		return limits{}, "", err
 	}
 	if _, err = fmt.Fprintln(in, `{"method":"initialized"}`); err != nil {

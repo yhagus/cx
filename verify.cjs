@@ -1,7 +1,7 @@
 const { execFileSync } = require('node:child_process')
 const { mkdtempSync, readFileSync, writeFileSync, mkdirSync } = require('node:fs')
 const { tmpdir } = require('node:os')
-const { join, resolve } = require('node:path')
+const { delimiter, join, resolve } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const assert = require('node:assert/strict')
 const windows = process.platform === 'win32'
@@ -38,6 +38,10 @@ mkdirSync(goBin)
 run('go', ['install', published ? 'github.com/yhagus/cx@latest' : '.'], {
   env: { ...process.env, GOBIN: goBin }
 })
+const stub = join(home, windows ? 'codex.exe' : 'codex')
+run('go', ['build', '-o', stub, 'testdata/codex.go'], { env: process.env })
+if (windows) delete env.Path
+env.PATH = home + delimiter + process.env.PATH
 const commands = [
   join(env.CX_BIN_DIR, exe),
   windows ? join(prefix, 'cx.cmd') : join(prefix, 'bin', 'cx'),
@@ -48,6 +52,7 @@ for (const command of commands) {
   console.log(command, cx('--help').split('\n')[0])
   assert.ok(cx('--help').startsWith('cx ' + require('./package.json').version + ' '))
   cx('add', 'work')
+  assert.equal(readFileSync(join(env.HOME, '.cx', 'profiles', 'work', 'login-called')).length, 0)
   cx('use', 'work')
   assert.match(cx('status'), /work/)
   cx('remove', 'work')

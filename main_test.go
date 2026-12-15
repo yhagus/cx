@@ -37,7 +37,9 @@ func TestQuota(t *testing.T) {
 }
 
 func TestProfiles(t *testing.T) {
-	setHome(t, t.TempDir())
+	home := t.TempDir()
+	setHome(t, home)
+	stubCodex(t, home)
 	for _, args := range [][]string{{"add", "first"}, {"add", "second"}, {"use", "second"}, {"up", "second"}} {
 		if err := run(args); err != nil {
 			t.Fatal(err)
@@ -56,6 +58,11 @@ func TestProfiles(t *testing.T) {
 		t.Fatalf("unexpected selection %+v", s)
 	}
 	dir := s.profile("second")
+	for _, name := range []string{"first", "second"} {
+		if _, err := os.Stat(filepath.Join(s.profile(name), "login-called")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := run([]string{"remove", "second"}); err != nil {
 		t.Fatal(err)
 	}
@@ -101,18 +108,10 @@ func TestCheckpoint(t *testing.T) {
 	}
 }
 
-func TestRefreshAndCache(t *testing.T) {
-	home := t.TempDir()
-	setHome(t, home)
+func stubCodex(t *testing.T, home string) string {
+	t.Helper()
 	t.Setenv("PATH", home)
-	t.Setenv("OPENAI_API_KEY", "do-not-inherit")
 	stub := filepath.Join(home, "codex")
-	if err := run([]string{"add", "work"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
-		t.Fatal(err)
-	}
 	if runtime.GOOS == "windows" {
 		stub += ".exe"
 	}
@@ -125,6 +124,36 @@ func TestRefreshAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(stub, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return stub
+}
+
+func TestAddLoginFailure(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	t.Setenv("PATH", home)
+	if err := run([]string{"add", "work"}); err == nil || !strings.Contains(err.Error(), "cx login work") {
+		t.Fatalf("expected login retry instructions, got %v", err)
+	}
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.index("work") < 0 || s.Selected != primary {
+		t.Fatalf("unexpected profiles after failed login: %+v", s)
+	}
+}
+
+func TestRefreshAndCache(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	stub := stubCodex(t, home)
+	t.Setenv("OPENAI_API_KEY", "do-not-inherit")
+	if err := run([]string{"add", "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := run([]string{"quota"}); err != nil {
@@ -174,6 +203,12 @@ func TestOrder(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "login" {
+		if os.Getenv("OPENAI_API_KEY") != "" || os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "login-called"), nil, 0600) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) != 2 || os.Args[1] != "app-server" {
 		os.Exit(m.Run())
 	}

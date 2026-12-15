@@ -18,11 +18,11 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const help = `cx 0.1.1 · Codex profiles
+const help = `cx 0.1.2 · Codex profiles
 
 cx                       Interactive dashboard
-cx add NAME              Register an empty profile
-cx login NAME            Sign in through Codex (secondary profiles only)
+cx add NAME              Create a profile and sign in through Codex
+cx login NAME            Sign in again to a secondary profile
 cx use NAME              Select for future launches
 cx up|down NAME          Move one position
 cx restore NAME          Register a previously removed profile
@@ -76,7 +76,18 @@ func run(args []string) error {
 			return errors.New("invalid name")
 		}
 		switch op {
-		case "add", "restore", "use", "remove", "up", "down":
+		case "add":
+			if err := edit("add", name); err != nil {
+				return err
+			}
+			cmd := exec.Command("codex", "login")
+			cmd.Env = s.environment(name)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("profile %s created, sign-in failed: %w. Retry with cx login %s", name, err, name)
+			}
+			return nil
+		case "restore", "use", "remove", "up", "down":
 			return edit(op, name)
 		case "login":
 			if name == primary || s.index(name) < 0 {
