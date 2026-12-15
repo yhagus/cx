@@ -121,7 +121,7 @@ On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profil
 
 This uses a local Unix socket, Codex's `--remote` interface and a hard link to the chat's JSONL file. The profiles must be on the same filesystem. The link persists, so future chat updates are visible in both profiles. Avoid opening the same chat in two sessions at once. Authentication stays separate. Profile-specific integrations can differ and running tools cannot move between servers.
 
-Use a single chat per supervised run. Multiple loaded chats, pending requests, unavailable history, and incompatible resume settings can prevent a switch. If no profile can resume, cx leaves the original connection open. You can still [hand off a summary](#continue-work).
+cx follows the chat on screen: after `/new` or `/resume`, fallback carries the newer chat. Pending requests, unavailable history, and incompatible resume settings can prevent a switch. If no profile can resume, cx leaves the original connection open. You can still [hand off a summary](#continue-work).
 
 ## Background daemon
 

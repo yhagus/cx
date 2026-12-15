@@ -255,3 +255,22 @@ func TestOnlyTerminalUsageTriggers(t *testing.T) {
 		}
 	}
 }
+
+func TestLaterChatReplacesEarlierOne(t *testing.T) {
+	c := newSession()
+	for i, id := range []string{"first", "second"} {
+		req := fmt.Sprintf("s%d", i)
+		c.observeRequest(packet(req, "thread/start", nil))
+		c.observeResponse([]byte(fmt.Sprintf(`{"id":%q,"result":{"thread":{"id":%q}}}`, req, id)))
+	}
+	failed := `{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`
+	if c.observeResponse([]byte(fmt.Sprintf(failed, "first"))) {
+		t.Error("earlier chat triggered fallback")
+	}
+	if !c.observeResponse([]byte(fmt.Sprintf(failed, "second"))) {
+		t.Error("current chat did not trigger fallback")
+	}
+	if len(c.pending) != 0 || c.thread.ID != "second" {
+		t.Fatalf("thread %q, pending %v", c.thread.ID, c.pending)
+	}
+}

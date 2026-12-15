@@ -31,7 +31,6 @@ type session struct {
 	thread    threadInfo
 	settings  threadResult
 	attempted map[string]bool
-	multiple  bool
 }
 
 func newSession() *session {
@@ -92,9 +91,11 @@ func (c *session) observeResponse(data []byte) bool {
 			var result threadResult
 			// Codex also starts ephemeral helper threads, for example to name the
 			// chat. They have no history to resume, so they never become the chat.
+			// A later chat, from /new or /resume, replaces the one before it: the
+			// terminal shows one chat at a time, and that is the one to carry over.
 			if json.Unmarshal(m.Result, &result) == nil && result.Thread.ID != "" && !result.Thread.Ephemeral {
-				if c.thread.ID != "" && c.thread.ID != result.Thread.ID {
-					c.multiple = true
+				if c.thread.ID != result.Thread.ID {
+					clear(c.attempted)
 				}
 				c.thread = result.Thread
 				c.settings = result
@@ -201,8 +202,11 @@ func (c *session) resume(ctx context.Context, b *backend) (threadInfo, error) {
 }
 
 func (c *session) fallback(ctx context.Context, s *state, active string) (*backend, string, error) {
-	if c.multiple || len(c.pending) > 0 || len(c.init) == 0 {
-		return nil, "", errors.New("cannot switch with multiple threads or outstanding requests")
+	if len(c.init) == 0 || c.thread.ID == "" {
+		return nil, "", errors.New("cannot switch before the chat has started")
+	}
+	if len(c.pending) > 0 {
+		return nil, "", fmt.Errorf("cannot switch with %d outstanding requests", len(c.pending))
 	}
 	current, err := load()
 	if err != nil || current.index(active) < 0 {
