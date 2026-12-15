@@ -41,8 +41,7 @@ func (s *state) meter(w window, t time.Time, compact bool) string {
 	case pct <= float64(p.Warning):
 		label, color = "low", 93
 	}
-	bars := max(0, min(10, int(pct/10)))
-	detail := fmt.Sprintf("%s%s %s %s", strings.Repeat("█", bars), strings.Repeat("░", 10-bars), text, label)
+	detail := text + " " + label
 	if terminal(os.Stdout) && os.Getenv("NO_COLOR") == "" {
 		detail = fmt.Sprintf("\033[%dm%s\033[0m", color, detail)
 	}
