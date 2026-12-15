@@ -119,18 +119,24 @@ func (s *state) checkStandby(ctx context.Context, active *atomic.Value) {
 		if err != nil || email == "" || strings.EqualFold(email, owner) {
 			continue
 		}
-		until := row.warmUntil(time.Now())
-		if until == 0 || current != active.Load() {
-			continue
+		if current == active.Load() {
+			s.warmStandby(ctx, row, email)
 		}
-		claimed, err := claimWarmup(a.Name, email, until)
-		if err != nil || !claimed {
-			continue
-		}
-		if err = s.warm(ctx, a.Name); err != nil {
-			s.report(a.Name, fmt.Sprintf("warm-up failed for model %q (%v), skipped until reset", s.prefs.Warmup.Model, err))
-		} else {
-			s.report(a.Name, "warm-up completed")
-		}
+	}
+}
+
+func (s *state) warmStandby(ctx context.Context, row account, email string) {
+	until := row.warmUntil(time.Now())
+	if until == 0 || ctx.Err() != nil {
+		return
+	}
+	claimed, err := claimWarmup(row.Name, email, until)
+	if err != nil || !claimed {
+		return
+	}
+	if err = s.warm(ctx, row.Name); err != nil {
+		s.report(row.Name, fmt.Sprintf("warm-up failed for model %q (%v), skipped until reset", s.prefs.Warmup.Model, err))
+	} else {
+		s.report(row.Name, "warm-up completed")
 	}
 }

@@ -204,6 +204,10 @@ func TestOrder(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	if os.Getenv("CX_TEST_AUTOMATION") == "1" && len(os.Args) > 1 {
+		if os.Args[1] == "daemon" || os.Args[1] == "quit" || os.Args[1] == "start" {
+			main()
+			os.Exit(0)
+		}
 		if os.Args[1] == "app-server" {
 			fakeServer()
 			os.Exit(0)

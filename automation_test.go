@@ -36,6 +36,11 @@ func fakeServer() {
 		case "initialized":
 			continue
 		case "account/read":
+			if strings.Contains(string(req.Params), `"refreshToken":true`) {
+				if err := os.WriteFile(filepath.Join(home, "renewed"), nil, 0600); err != nil {
+					os.Exit(5)
+				}
+			}
 			email := name + "@example.org"
 			if name == "duplicate" {
 				email = ".codex@example.org"

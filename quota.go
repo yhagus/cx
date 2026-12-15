@@ -99,7 +99,7 @@ func (r rpc) call(id int, method string, params any, result any) error {
 	return io.ErrUnexpectedEOF
 }
 
-func (s *state) readQuota(ctx context.Context, name string) (limits, string, error) {
+func (s *state) readQuota(ctx context.Context, name string, renew bool) (limits, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "codex", "app-server")
@@ -129,7 +129,7 @@ func (s *state) readQuota(ctx context.Context, name string) (limits, string, err
 	var user struct {
 		Account *struct{ Email, PlanType, Type string }
 	}
-	if err = r.call(2, "account/read", map[string]bool{"refreshToken": false}, &user); err != nil {
+	if err = r.call(2, "account/read", map[string]bool{"refreshToken": renew}, &user); err != nil {
 		return limits{}, "", err
 	}
 	if user.Account == nil || user.Account.Type != "chatgpt" {
@@ -147,7 +147,11 @@ func (s *state) readQuota(ctx context.Context, name string) (limits, string, err
 }
 
 func (s *state) probe(ctx context.Context, name string) (account, string, error) {
-	l, email, err := s.readQuota(ctx, name)
+	return s.checkQuota(ctx, name, false)
+}
+
+func (s *state) checkQuota(ctx context.Context, name string, renew bool) (account, string, error) {
+	l, email, err := s.readQuota(ctx, name, renew)
 	if ctx.Err() != nil {
 		return account{}, "", ctx.Err()
 	}

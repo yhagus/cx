@@ -110,7 +110,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 		if !terminal(os.Stdin) {
 			return nil
 		}
-		fmt.Print("\nuse NAME · up/down NAME · add NAME · refresh · quit\n› ")
+		fmt.Print("\nuse NAME · up/down NAME · add NAME · refresh · q to close · quit to stop daemon and exit\n› ")
 		if !in.Scan() {
 			return in.Err()
 		}
@@ -119,7 +119,9 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 			continue
 		}
 		switch args[0] {
-		case "quit", "q":
+		case "quit":
+			return daemon([]string{"stop"})
+		case "q":
 			return nil
 		case "refresh", "r":
 			err = s.refresh(ctx)

@@ -67,6 +67,18 @@ The dashboard accepts line commands such as up work, down work, use desktop, r a
 
 cx remove work unregisters the profile. cx restore work registers it again. Removal keeps the Codex login and history on disk. New profiles link existing desktop AGENTS.md, skills and agents. If Windows denies symlink creation, cx warns and skips the link. Edits to linked files affect the desktop too. Configure model preferences and MCP servers separately in each profile to avoid copying private settings. Project files are shared through the current directory.
 
+## Background daemon
+
+Run `cx start` once to enable token refresh, quota checks and standby warm-up. The daemon keeps running when you close the dashboard, terminal or Codex and resumes at your next desktop login after a reboot. **Warm-up sends real requests and consumes quota.** The daemon always enables it. The `[warmup].enabled` setting controls foreground `cx run` sessions only.
+
+- `cx daemon status` shows whether the daemon is running and registered for login. Repeating `cx start` reuses the existing daemon.
+- `cx` displays the daemon's cached readings. Press `r` for a manual refresh or `q` to close the dashboard and leave the daemon running.
+- Type `quit` in the dashboard or run `cx quit` or `cx daemon stop` to stop the daemon and remove its login entry. Existing foreground sessions keep their own settings.
+
+At startup and every 15 minutes, the daemon reloads profiles and preferences, asks Codex to refresh managed login tokens and reads quota for each profile. Codex controls renewal. External authentication and expired sessions may require a separate sign-in. If the selected login cannot be identified, other profiles still refresh and warm-up is skipped. The daemon excludes the selected profile and matching email addresses from warm-up. Check `~/.cx/automation.log` for errors and warm-up results.
+
+The daemon runs as your user through a macOS LaunchAgent, a Linux XDG desktop autostart entry or a Windows Startup folder command. Run `cx start` again if you move the cx executable or change your Codex search path. Chat fallback stays within a supervised Codex session.
+
 ## Automatic fallback and warm-up (experimental)
 
 Run `cx run --auto` to enable both features for one terminal session. Use only profiles that may receive the **full contents of the current chat**, including tool results. Warm-up sends real requests and consumes quota. Both features are off by default.

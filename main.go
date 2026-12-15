@@ -18,7 +18,7 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 const help = `cx ` + version + ` · Codex profiles
 
@@ -34,6 +34,9 @@ cx run --auto            Enable chat sharing on fallback and standby warm-up for
 cx resume                Open Codex's thread picker for the selected profile
 cx accounts | status     Cached listing or compact prompt
 cx quota                 Refresh via Codex
+cx start                 Refresh tokens and quota, warm standby accounts (uses quota), start at login
+cx daemon status         Check the background process and login startup
+cx quit                  Stop the daemon and disable login startup
 cx watch                 Optional foreground quota refresh every 15 minutes
 cx checkpoint TASK       Save a local note from stdin, end with EOF
 cx recover TASK          Preview a saved note
@@ -66,12 +69,25 @@ func run(args []string) error {
 		}
 		return update(len(args) == 2)
 	}
+	if len(args) > 0 && args[0] == "daemon" {
+		return daemon(args[1:])
+	}
+	if len(args) == 1 && args[0] == "start" {
+		return daemon(args)
+	}
+	if len(args) == 1 && args[0] == "quit" {
+		return daemon([]string{"stop"})
+	}
 	s, err := load()
 	if err != nil {
 		return err
 	}
 	in := bufio.NewScanner(os.Stdin)
 	if len(args) == 0 {
+		if running, _ := daemonRunning(s.root); running {
+			fmt.Println("cx daemon running · showing cached quota")
+			return dashboard(context.Background(), in)
+		}
 		if terminal(os.Stdout) {
 			s.show(false)
 			fmt.Println("Refreshing quota…")
