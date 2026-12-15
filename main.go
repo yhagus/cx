@@ -180,6 +180,7 @@ func (s *state) launch(name string, args ...string) error {
 	if err != nil {
 		return err
 	}
+	s.shareDisplayOrWarn(name)
 	return launch(path, args, s.environment(name))
 }
 
