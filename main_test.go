@@ -1,12 +1,21 @@
 package main
 
 import (
+	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
 
 func TestQuota(t *testing.T) {
 	now := time.Unix(5000, 0)
@@ -28,7 +37,7 @@ func TestQuota(t *testing.T) {
 }
 
 func TestProfiles(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	for _, args := range [][]string{{"add", "first"}, {"add", "second"}, {"use", "second"}, {"up", "second"}} {
 		if err := run(args); err != nil {
 			t.Fatal(err)
@@ -59,7 +68,7 @@ func TestProfiles(t *testing.T) {
 }
 
 func TestCheckpoint(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	t.Chdir(t.TempDir())
 	s, err := load()
 	if err != nil {
@@ -94,7 +103,7 @@ func TestCheckpoint(t *testing.T) {
 
 func TestRefreshAndCache(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("PATH", home)
 	t.Setenv("OPENAI_API_KEY", "do-not-inherit")
 	stub := filepath.Join(home, "codex")
@@ -104,19 +113,18 @@ func TestRefreshAndCache(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	script := `#!/bin/sh
-test -z "$OPENAI_API_KEY" || exit 1
-test "$CODEX_HOME" -ef "$PWD" || exit 2
-read -r init
-echo '{"id":1,"result":{}}'
-read -r done
-read -r user
-echo '{"id":2,"result":{"account":{"type":"chatgpt","email":"private@example.org","planType":"plus"}}}'
-read -r quota
-echo '{"method":"unrelated"}'
-echo '{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":35,"windowDurationMins":300,"resetsAt":4102444800}}}}'
-`
-	if err := os.WriteFile(stub, []byte(script), 0700); err != nil {
+	if runtime.GOOS == "windows" {
+		stub += ".exe"
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stub, data, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := run([]string{"quota"}); err != nil {
@@ -162,5 +170,32 @@ func TestOrder(t *testing.T) {
 	s := state{Selected: primary, Accounts: []account{{Name: primary}, stale, fresh}}
 	if got := s.firstAvailable(now); got != "work" {
 		t.Errorf("firstAvailable = %q, want work", got)
+	}
+}
+
+func TestMain(m *testing.M) {
+	if len(os.Args) != 2 || os.Args[1] != "app-server" {
+		os.Exit(m.Run())
+	}
+	if os.Getenv("OPENAI_API_KEY") != "" {
+		os.Exit(1)
+	}
+	dir, err := os.Stat(os.Getenv("CODEX_HOME"))
+	cwd, cwdErr := os.Stat(".")
+	if err != nil || cwdErr != nil || !os.SameFile(dir, cwd) {
+		os.Exit(2)
+	}
+	in := bufio.NewScanner(os.Stdin)
+	for _, response := range []string{
+		`{"id":1,"result":{}}`, "",
+		`{"id":2,"result":{"account":{"type":"chatgpt","email":"private@example.org","planType":"plus"}}}`,
+		`{"method":"unrelated"}` + "\n" + `{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":35,"windowDurationMins":300,"resetsAt":4102444800}}}}`,
+	} {
+		if !in.Scan() {
+			os.Exit(3)
+		}
+		if response != "" {
+			fmt.Println(response)
+		}
 	}
 }

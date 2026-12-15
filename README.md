@@ -1,18 +1,26 @@
 # cx
 
-A small Go companion for the official Codex CLI on Apple Silicon Macs. A package manager can install the binary. Running it requires no JavaScript runtime. Install Codex separately.
+A native terminal companion for the official Codex CLI on macOS, Linux and Windows. Supports x86-64 and ARM64. Install Codex separately.
 
 ## Install
 
-Choose one method on macOS with Apple Silicon. Install the official Codex CLI separately.
+Choose one method. Run `cx --help` to check the installed version.
 
 ### curl
+
+On macOS or Linux, run
 
 ```sh
 curl -fsSL https://github.com/yhagus/cx/releases/latest/download/install.sh | sh
 ```
 
-The latest stable GitHub release includes an installer pinned to that release's binary and SHA-256 digest. It replaces `cx` in `~/.local/bin` by default. To change the directory, replace `| sh` with `| CX_BIN_DIR=/your/path sh`. Make sure the directory is on your PATH.
+On Windows, use PowerShell 7 with curl.exe
+
+```powershell
+curl.exe -fsSL https://github.com/yhagus/cx/releases/latest/download/install.ps1 | Out-String | Invoke-Expression
+```
+
+The installer from the latest stable release detects your platform and verifies the binary's SHA-256 digest before replacing cx. It defaults to `~/.local/bin` on Unix and `$HOME\.local\bin` on Windows. Set `CX_BIN_DIR` to override the directory. Add the directory to PATH. Prebuilt binaries have no Apple notarization or Windows publisher signature.
 
 ### Go
 
@@ -20,17 +28,15 @@ The latest stable GitHub release includes an installer pinned to that release's 
 go install github.com/yhagus/cx@latest
 ```
 
-This builds from source with Go 1.26.1 or newer. Add the directory from `go env GOBIN` to your PATH. If empty, use `$(go env GOPATH)/bin`.
+This builds from source with Go 1.26.1 or newer. Add the directory from `go env GOBIN` to PATH. If empty, use the bin directory under `go env GOPATH`.
 
 ### npm
 
 ```sh
-npm install -g https://github.com/yhagus/cx/releases/latest/download/cx-codex-macos.tgz
+npm install -g https://github.com/yhagus/cx/releases/latest/download/cx-codex.tgz
 ```
 
-The package contains the same native binary as the curl installer. It has no install scripts or runtime dependencies.
-
-Run `cx --help` to check the installed version. The prebuilt binary is not notarized by Apple.
+The npm package bundles all six native binaries. A Node.js launcher selects one at runtime. There are no install scripts. Use curl or Go for a standalone executable.
 
 ## First run
 
@@ -45,13 +51,13 @@ cx run
 
 The reserved desktop alias points to ~/.codex. New aliases receive their own Codex home under ~/.cx/profiles. Codex handles login and renewal. An alias labels a profile and does not verify the account you choose in the browser. Run cx config and enable show_email to see the signed-in email during a successful refresh. Avoid enabling it in shared terminals or logs.
 
-The dashboard accepts line commands such as up work, down work, use desktop, r and q. Selection applies to future launches only. A recommendation never initiates a switch. cx run replaces the launcher with Codex. The launcher cannot observe an interruption inside that process. Reopen cx to check limits. cx status and cx accounts use cached data only. The optional cx watch process polls every 15 minutes until interrupted. Each refresh starts one temporary Codex app server at a time. No service is installed. Readings become stale after a failure, a reset or 15 minutes.
+The dashboard accepts line commands such as up work, down work, use desktop, r and q. Selection applies to future launches only. A recommendation never initiates a switch. On macOS and Linux, cx run replaces the launcher with Codex. On Windows, cx waits for the Codex child process. The launcher cannot observe an interruption inside that process. Reopen cx to check limits. cx status and cx accounts use cached data only. The optional cx watch process polls every 15 minutes until interrupted. Each refresh starts one temporary Codex app server at a time. No service is installed. Readings become stale after a failure, a reset or 15 minutes.
 
-cx remove work unregisters the profile. cx restore work registers it again. Removal keeps the Codex login and history on disk. New profiles link existing desktop AGENTS.md, skills and agents. Edits to linked files affect the desktop too. Configure model preferences and MCP servers separately in each profile to avoid copying private settings. Project files are shared through the current directory.
+cx remove work unregisters the profile. cx restore work registers it again. Removal keeps the Codex login and history on disk. New profiles link existing desktop AGENTS.md, skills and agents. If Windows denies symlink creation, cx warns and skips the link. Edits to linked files affect the desktop too. Configure model preferences and MCP servers separately in each profile to avoid copying private settings. Project files are shared through the current directory.
 
 ## Continue work
 
-Use cx resume with the original profile selected. For a different profile, write a short non-sensitive summary in the project directory. End input with Ctrl-D.
+Use cx resume with the original profile selected. For a different profile, write a short non-sensitive summary in the project directory. End input with Ctrl-D on Unix or Ctrl-Z then Enter on Windows.
 
 ```sh
 cx checkpoint refactor
@@ -64,10 +70,10 @@ A checkpoint replaces the previous note for that task in that exact directory. I
 
 ## Development
 
-Run go test -race ./... and go vet ./... then sh build.sh and sh smoke.sh. The latter needs curl, npm, Yarn Classic, pnpm and Bun. The build writes the release binary, installer, npm tarball and SHA-256 digests to dist/. Run cx --licenses to read the bundled third-party notice.
+Run go test -race ./... and go vet ./... then node build.cjs and node verify.cjs. On Unix, sh smoke.sh also checks local package managers. The latter needs curl, npm, Yarn Classic, pnpm and Bun. The build writes the release binary, installer, npm tarball and SHA-256 digests to dist/. Run cx --licenses to read the bundled third-party notice.
 
 Live verification covered quota retrieval for one account and signed-out isolation with temporary homes. Multiple concurrent authenticated profiles and uninterrupted ChatGPT Remote Control still require a paired-device test. cx never requests pairing changes or desktop logout. Its desktop label does not report pairing health.
 
 ## License
 
-You can use, modify, and redistribute cx without attribution under the [MIT No Attribution license (MIT-0)](LICENSE). The TOML dependency has its own [MIT notice](THIRD_PARTY_LICENSE). Keep that notice when redistributing the dependency, including in compiled binaries.
+You can use, modify, and redistribute cx without attribution under the [MIT No Attribution license (MIT-0)](LICENSE). Keep the [third-party notices](THIRD_PARTY_LICENSE) when redistributing the included dependencies, including in compiled binaries.

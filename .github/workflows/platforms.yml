@@ -1,0 +1,38 @@
+name: Platforms
+on:
+  push:
+    branches: [main, release/platforms]
+  workflow_dispatch:
+    inputs:
+      published:
+        description: Verify latest public release
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: go vet ./...
+      - run: go test -v ./...
+      - if: ${{ !inputs.published }}
+        run: node build.cjs
+      - run: node verify.cjs
+        env:
+          PUBLIC_RELEASE: ${{ inputs.published }}

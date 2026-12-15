@@ -18,7 +18,7 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const help = `cx 0.1.0 · Codex profiles for macOS
+const help = `cx 0.1.1 · Codex profiles
 
 cx                       Interactive dashboard
 cx add NAME              Register an empty profile
@@ -140,7 +140,7 @@ func (s *state) launch(name string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	return syscall.Exec(path, append([]string{"codex"}, args...), s.environment(name))
+	return launch(path, args, s.environment(name))
 }
 
 func (s *state) note(op, task string, in *bufio.Scanner) error {

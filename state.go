@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/BurntSushi/toml"
 )
@@ -123,7 +123,7 @@ func change(fn func(*state) error) error {
 		return err
 	}
 	defer f.Close()
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err = lock(f); err != nil {
 		return err
 	}
 	s, err := load()
@@ -190,6 +190,10 @@ func edit(op, name string) error {
 					return err
 				}
 				if err := os.Symlink(src, filepath.Join(dir, item)); err != nil {
+					if runtime.GOOS == "windows" {
+						fmt.Fprintf(os.Stderr, "cx: could not link %s: %v\n", item, err)
+						continue
+					}
 					return err
 				}
 			}
@@ -227,6 +231,9 @@ func edit(op, name string) error {
 func (s *state) environment(name string) []string {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
 		return key == "CODEX_HOME" || key == "OPENAI_API_KEY" || key == "CODEX_API_KEY" || key == "CODEX_THREAD_ID"
 	})
 	return append(env, "CODEX_HOME="+s.profile(name))

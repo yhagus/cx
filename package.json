@@ -1,11 +1,11 @@
 {
-  "name": "cx-codex-macos",
-  "version": "0.1.0",
+  "name": "cx-codex",
+  "version": "0.1.1",
   "repository": {"type": "git", "url": "git+https://github.com/yhagus/cx.git"},
   "license": "MIT-0",
-  "description": "Native macOS terminal companion for Codex",
-  "os": ["darwin"],
-  "cpu": ["arm64"],
-  "bin": {"cx": "bin/cx"},
-  "files": ["bin/cx", "THIRD_PARTY_LICENSE"]
+  "description": "Native terminal companion for Codex on macOS, Linux and Windows",
+  "os": ["darwin", "linux", "win32"],
+  "cpu": ["arm64", "x64"],
+  "bin": {"cx": "cx.cjs"},
+  "files": ["cx.cjs", "bin/cx-*", "THIRD_PARTY_LICENSE"]
 }
