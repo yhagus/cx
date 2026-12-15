@@ -20,25 +20,18 @@ show_email = false
 warning_percent = 20
 critical_percent = 10
 
-[fallback]
-# Shares the current chat with other registered profiles on exhaustion.
-enabled = false
-
 [warmup]
-# Sends a short request to each full standby account.
-enabled = false
+# cx start sends a short request to eligible standby accounts.
 model = "gpt-6.3-astra"
 reasoning_effort = "low"
 prompt = "Reply with OK."
 `
 
 type settings struct {
-	Fallback struct{ Enabled bool }
-	Warmup   struct {
-		Enabled bool
-		Model   string
-		Effort  string `toml:"reasoning_effort"`
-		Prompt  string
+	Warmup struct {
+		Model  string
+		Effort string `toml:"reasoning_effort"`
+		Prompt string
 	}
 
 	Dashboard struct {

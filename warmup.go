@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -84,45 +83,6 @@ func (s *state) report(name, msg string) {
 	}
 	defer f.Close()
 	fmt.Fprintln(f, time.Now().Format(time.RFC3339), name, msg)
-}
-
-func (s *state) monitor(ctx context.Context, active *atomic.Value) {
-	ticker := time.NewTicker(15 * time.Minute)
-	defer ticker.Stop()
-	for {
-		if current, err := load(); err == nil {
-			current.prefs = s.prefs
-			current.checkStandby(ctx, active)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-func (s *state) checkStandby(ctx context.Context, active *atomic.Value) {
-	current := active.Load().(string)
-	_, owner, err := s.probe(ctx, current)
-	if err != nil || owner == "" {
-		return
-	}
-	for _, a := range s.Accounts {
-		if ctx.Err() != nil || current != active.Load() {
-			return
-		}
-		if a.Name == current {
-			continue
-		}
-		row, email, err := s.probe(ctx, a.Name)
-		if err != nil || email == "" || strings.EqualFold(email, owner) {
-			continue
-		}
-		if current == active.Load() {
-			s.warmStandby(ctx, row, email)
-		}
-	}
 }
 
 func (s *state) warmStandby(ctx context.Context, row account, email string) {

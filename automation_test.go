@@ -138,18 +138,16 @@ func TestWarmup(t *testing.T) {
 	if s.prefs.Warmup.Model != "gpt-6.3-astra" {
 		t.Fatal("default model")
 	}
-	if err := os.WriteFile(filepath.Join(s.root, "config.toml"), []byte("[warmup]\nenabled=true\nmodel='custom'\nprompt='test prompt'\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root, "config.toml"), []byte("[warmup]\nmodel='custom'\nprompt='test prompt'\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s, err := load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var active atomic.Value
-	active.Store(primary)
 	var wg sync.WaitGroup
 	for range 2 {
-		wg.Go(func() { s.checkStandby(t.Context(), &active) })
+		wg.Go(func() { s.maintain(t.Context()) })
 	}
 	wg.Wait()
 	for _, name := range []string{primary, "duplicate", "broken", "spare"} {

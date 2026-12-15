@@ -18,20 +18,19 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 const help = `cx ` + version + ` · Codex profiles
 
-cx                       Interactive dashboard
+cx                       Start Codex with automatic chat fallback across profiles
+cx resume                Open Codex's thread picker for the selected profile
+cx dashboard             Open the interactive account dashboard
 cx add NAME              Create a profile and sign in through Codex
 cx login NAME            Sign in again to a secondary profile
 cx use NAME              Select for future launches
 cx up|down NAME          Move one position
 cx restore NAME          Register a previously removed profile
 cx remove NAME           Unregister, keeping files
-cx run                   Start Codex with configured fallback and warm-up
-cx run --auto            Enable chat sharing on fallback and standby warm-up for this run
-cx resume                Open Codex's thread picker for the selected profile
 cx accounts | status     Cached listing or compact prompt
 cx quota                 Refresh via Codex
 cx start                 Refresh tokens and quota, warm standby accounts (uses quota), start at login
@@ -82,8 +81,11 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	in := bufio.NewScanner(os.Stdin)
 	if len(args) == 0 {
+		return s.supervise()
+	}
+	in := bufio.NewScanner(os.Stdin)
+	if len(args) == 1 && args[0] == "dashboard" {
 		if running, _ := daemonRunning(s.root); running {
 			fmt.Println("cx daemon running · showing cached quota")
 			return dashboard(context.Background(), in)
@@ -96,11 +98,6 @@ func run(args []string) error {
 			return err
 		}
 		return dashboard(context.Background(), in)
-	}
-	if len(args) == 2 && args[0] == "run" && args[1] == "--auto" {
-		s.prefs.Fallback.Enabled = true
-		s.prefs.Warmup.Enabled = true
-		return s.supervise()
 	}
 	if len(args) == 2 {
 		op, name := args[0], args[1]
@@ -151,8 +148,6 @@ func run(args []string) error {
 			return err
 		}
 		return run([]string{"accounts"})
-	case "run":
-		return s.supervise()
 	case "resume":
 		return s.launch(s.Selected, "resume")
 	case "watch":

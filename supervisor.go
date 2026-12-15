@@ -18,60 +18,43 @@ import (
 )
 
 func (s *state) supervise() error {
-	if !s.prefs.Fallback.Enabled && !s.prefs.Warmup.Enabled {
-		return s.launch(s.Selected)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var active atomic.Value
 	active.Store(s.Selected)
-	var args []string
-	if s.prefs.Fallback.Enabled {
-		dir, err := os.MkdirTemp("", "cx-*")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(dir)
-		socket := filepath.Join(dir, "rpc")
-		listener, err := net.Listen("unix", socket)
-		if err != nil {
-			return fmt.Errorf("fallback requires a local Unix socket: %w", err)
-		}
-		var connected atomic.Bool
-		server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/rpc" || r.Header.Get("Origin") != "" || !connected.CompareAndSwap(false, true) {
-				http.Error(w, "unexpected connection", 403)
-				return
-			}
-			defer connected.Store(false)
-			up := websocket.Upgrader{}
-			conn, err := up.Upgrade(w, r, nil)
-			if err != nil {
-				return
-			}
-			defer conn.Close()
-			if err := s.bridge(ctx, conn, &active); err != nil && ctx.Err() == nil {
-				s.report(active.Load().(string), "supervisor connection ended: "+err.Error())
-			}
-		})}
-		go server.Serve(listener)
-		defer server.Close()
-		args = []string{"--remote", "unix://" + socket}
+	dir, err := os.MkdirTemp("", "cx-*")
+	if err != nil {
+		return err
 	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if s.prefs.Warmup.Enabled {
-			s.monitor(ctx, &active)
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "rpc")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		return fmt.Errorf("fallback requires a local Unix socket: %w", err)
+	}
+	var connected atomic.Bool
+	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc" || r.Header.Get("Origin") != "" || !connected.CompareAndSwap(false, true) {
+			http.Error(w, "unexpected connection", 403)
+			return
 		}
-	}()
-	cmd := exec.Command("codex", args...)
+		defer connected.Store(false)
+		up := websocket.Upgrader{}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if err := s.bridge(ctx, conn, &active); err != nil && ctx.Err() == nil {
+			s.report(active.Load().(string), "supervisor connection ended: "+err.Error())
+		}
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+	cmd := exec.Command("codex", "--remote", "unix://"+socket)
 	cmd.Env = s.environment(s.Selected)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := cmd.Run()
-	cancel()
-	<-done
-	return err
+	return cmd.Run()
 }
 
 type backend struct {

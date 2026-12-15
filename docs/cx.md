@@ -4,7 +4,7 @@ One person manages their own ChatGPT accounts through a Go terminal companion to
 
 ## Experimental supervised runs
 
-The first-release behavior below remains the default. With fallback explicitly enabled, `cx run` can resume the current thread under another registered login on a terminal usage-limit error. It shares the session file across those profiles. Warm-up is a separate opt-in setting. See the [automation guide](../README.md#automatic-fallback-and-warm-up-experimental) for prerequisites and limitations.
+`cx` automatically attempts to resume the current thread under another registered login on a terminal usage-limit error. It shares the session file across those profiles. Only the background daemon started by `cx start` warms standby accounts. See [automatic fallback](../README.md#automatic-fallback-experimental) and [background warm-up](../README.md#background-daemon) for details.
 
 ## Account dashboard
 
@@ -36,7 +36,7 @@ Store handoffs locally outside repositories, grouped by project. Exclude credent
 
 ## Commands
 
-Open the dashboard with `cx` and launch Codex with `cx run`. Use `cx accounts`, `cx add`, `cx remove`, `cx quota`, `cx use`, `cx handoff`, and `cx doctor` for individual operations. For shell prompts, `cx status` prints a compact alias and quota summary using only cached data, with no network requests.
+Open the dashboard with `cx dashboard` and launch Codex with `cx`. Use `cx accounts`, `cx add`, `cx remove`, `cx quota`, `cx use`, `cx handoff`, and `cx doctor` for individual operations. For shell prompts, `cx status` prints a compact alias and quota summary using only cached data, with no network requests.
 
 ## Acceptance checks for the first release
 
