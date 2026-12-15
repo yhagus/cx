@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-type threadInfo struct{ ID, Path string }
+type threadInfo struct {
+	ID, Path  string
+	Ephemeral bool
+}
 type threadResult struct {
 	Thread                        threadInfo
 	Model, Cwd, ApprovalsReviewer string
@@ -44,12 +47,12 @@ func (c *session) observeRequest(data []byte) {
 		c.init = data
 	}
 	if m.Method == "turn/start" {
-		clear(c.attempted)
 		var turn struct {
 			ThreadID, Model, Cwd, Effort, ApprovalsReviewer, Permissions string
 			ApprovalPolicy, SandboxPolicy                                json.RawMessage
 		}
 		if json.Unmarshal(m.Params, &turn) == nil && turn.ThreadID == c.thread.ID {
+			clear(c.attempted)
 			if turn.Model != "" {
 				c.settings.Model = turn.Model
 			}
@@ -87,7 +90,9 @@ func (c *session) observeResponse(data []byte) bool {
 		delete(c.pending, id)
 		if method == "thread/start" || method == "thread/resume" {
 			var result threadResult
-			if json.Unmarshal(m.Result, &result) == nil && result.Thread.ID != "" {
+			// Codex also starts ephemeral helper threads, for example to name the
+			// chat. They have no history to resume, so they never become the chat.
+			if json.Unmarshal(m.Result, &result) == nil && result.Thread.ID != "" && !result.Thread.Ephemeral {
 				if c.thread.ID != "" && c.thread.ID != result.Thread.ID {
 					c.multiple = true
 				}

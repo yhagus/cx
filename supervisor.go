@@ -182,11 +182,43 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 	defer func() { b.stop() }()
 	session := newSession()
 	continuing := false
+	warn := func(text string) error {
+		s.report(active.Load().(string), text)
+		return conn.WriteJSON(map[string]any{"method": "warning", "params": map[string]string{"message": "cx: " + text, "threadId": session.thread.ID}})
+	}
+	// Set while an exhausted chat waits for outstanding requests, such as the
+	// terminal's periodic quota reads, to finish before switching profiles.
+	var draining <-chan time.Time
+	switchProfile := func() error {
+		draining = nil
+		next, name, err := session.fallback(ctx, s, active.Load().(string))
+		if err != nil {
+			return warn(err.Error())
+		}
+		b.stop()
+		b = next
+		active.Store(name)
+		if err := warn("Continuing this chat with " + name); err != nil {
+			return err
+		}
+		continuing = true
+		return b.send(session.continuation())
+	}
 	for {
+		// Hold new terminal messages until the switch, so they reach the next server.
+		input := client
+		if draining != nil {
+			input = nil
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case data := <-client:
+		case <-draining:
+			if err := switchProfile(); err != nil {
+				return err
+			}
+			continue
+		case data := <-input:
 			session.observeRequest(data)
 			if err := b.send(data); err != nil {
 				return err
@@ -200,7 +232,7 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 				if json.Unmarshal(line, &response) == nil && string(response.ID) == `"cx-continue"` {
 					continuing = false
 					if len(response.Result) == 0 {
-						if err := conn.WriteJSON(map[string]any{"method": "warning", "params": map[string]string{"message": "cx: Chat resumed, but automatic continuation failed. Send a message to continue.", "threadId": session.thread.ID}}); err != nil {
+						if err := warn("Chat resumed, but automatic continuation failed. Send a message to continue."); err != nil {
 							return err
 						}
 					}
@@ -211,31 +243,15 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 			if err := conn.WriteMessage(websocket.TextMessage, line); err != nil {
 				return err
 			}
-			if !exhausted {
-				continue
-			}
-			warn := func(text string) error {
-				s.report(active.Load().(string), text)
-				return conn.WriteJSON(map[string]any{"method": "warning", "params": map[string]string{"message": "cx: " + text, "threadId": session.thread.ID}})
-			}
-			if err := warn("Usage exhausted. Checking standby profiles…"); err != nil {
-				return err
-			}
-			next, name, err := session.fallback(ctx, s, active.Load().(string))
-			if err != nil {
-				if e := warn(err.Error()); e != nil {
-					return e
+			if exhausted && draining == nil {
+				if err := warn("Usage exhausted. Checking standby profiles…"); err != nil {
+					return err
 				}
-				continue
+				draining = time.After(10 * time.Second)
 			}
-			b.stop()
-			b = next
-			active.Store(name)
-			if err := warn("Continuing this chat with " + name); err != nil {
-				return err
-			}
-			continuing = true
-			if err := b.send(session.continuation()); err != nil {
+		}
+		if draining != nil && len(session.pending) == 0 {
+			if err := switchProfile(); err != nil {
 				return err
 			}
 		}

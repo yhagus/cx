@@ -25,6 +25,12 @@ func fakeServer() {
 	home := os.Getenv("CODEX_HOME")
 	name := filepath.Base(home)
 	path := sessionPath(home)
+	var out sync.Mutex
+	reply := func(format string, args ...any) {
+		out.Lock()
+		defer out.Unlock()
+		fmt.Printf(format+"\n", args...)
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var req message
@@ -34,6 +40,12 @@ func fakeServer() {
 		var result any = map[string]string{}
 		switch req.Method {
 		case "initialized":
+			continue
+		case "slow/read":
+			go func(id json.RawMessage) {
+				time.Sleep(300 * time.Millisecond)
+				reply(`{"id":%s,"result":{}}`, id)
+			}(req.ID)
 			continue
 		case "account/read":
 			if strings.Contains(string(req.Params), `"refreshToken":true`) {
@@ -49,6 +61,10 @@ func fakeServer() {
 		case "account/rateLimits/read":
 			result = map[string]any{"rateLimits": map[string]any{"primary": window{Minutes: 300, Reset: time.Now().Unix() + 600}}}
 		case "thread/start", "thread/resume":
+			if strings.Contains(string(req.Params), `"ephemeral":true`) {
+				result = map[string]any{"thread": map[string]any{"id": "helper", "path": nil, "ephemeral": true}}
+				break
+			}
 			if req.Method == "thread/start" {
 				if os.MkdirAll(filepath.Dir(path), 0700) != nil || os.WriteFile(path, []byte("test history"), 0600) != nil {
 					os.Exit(2)
@@ -56,21 +72,24 @@ func fakeServer() {
 			} else {
 				data, _ := os.ReadFile(path)
 				if name == "broken" || string(data) != "test history" || !strings.Contains(string(req.Params), testThread) {
-					fmt.Printf(`{"id":%s,"error":{"code":-1}}`+"\n", req.ID)
+					reply(`{"id":%s,"error":{"code":-1}}`, req.ID)
 					continue
 				}
 			}
-			result = map[string]any{"thread": threadInfo{testThread, path}, "sandbox": map[string]string{"type": "readOnly"}, "model": "mock", "cwd": "/project", "approvalPolicy": "on-request", "approvalsReviewer": "user"}
+			result = map[string]any{"thread": threadInfo{ID: testThread, Path: path}, "sandbox": map[string]string{"type": "readOnly"}, "model": "mock", "cwd": "/project", "approvalPolicy": "on-request", "approvalsReviewer": "user"}
 		case "turn/start":
-			fmt.Printf(`{"id":%s,"result":{}}`+"\n", req.ID)
-			if name == ".codex" {
-				fmt.Printf(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`+"\n", testThread)
+			reply(`{"id":%s,"result":{}}`, req.ID)
+			if strings.Contains(string(req.Params), `"helper"`) {
+				reply(`{"method":"turn/completed","params":{"threadId":"helper","turn":{"status":"completed"}}}`)
+			} else if name == ".codex" {
+				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`, testThread)
 			} else if strings.Contains(string(req.Params), testThread) && strings.Contains(string(req.Params), "Continue the interrupted task") {
-				fmt.Printf(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"completed"}}}`+"\n", testThread)
+				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"completed"}}}`, testThread)
 			}
 			continue
 		}
-		json.NewEncoder(os.Stdout).Encode(map[string]any{"id": req.ID, "result": result})
+		data, _ := json.Marshal(map[string]any{"id": req.ID, "result": result})
+		reply("%s", data)
 	}
 }
 
@@ -193,7 +212,13 @@ func TestContinuousFallback(t *testing.T) {
 	f.requests <- packet("a", "initialize", nil)
 	f.requests <- []byte(`{"method":"initialized"}`)
 	f.requests <- packet("b", "thread/start", nil)
-	f.requests <- packet("c", "turn/start", nil)
+	// The terminal names a new chat with an ephemeral helper thread, and polls
+	// quota while the turn runs.
+	f.requests <- packet("h", "thread/start", map[string]any{"ephemeral": true})
+	f.requests <- packet("i", "turn/start", map[string]any{"threadId": "helper"})
+	time.Sleep(100 * time.Millisecond)
+	f.requests <- packet("s", "slow/read", nil)
+	f.requests <- packet("c", "turn/start", map[string]any{"threadId": testThread})
 	for {
 		select {
 		case <-ctx.Done():
@@ -204,7 +229,7 @@ func TestContinuousFallback(t *testing.T) {
 			if strings.Contains(string(line), "cx-continue") {
 				t.Fatal("internal reply exposed")
 			}
-			if !strings.Contains(string(line), `"status":"completed"`) {
+			if !strings.Contains(string(line), `"status":"completed"`) || !strings.Contains(string(line), testThread) {
 				continue
 			}
 			if active.Load() != "spare" {
