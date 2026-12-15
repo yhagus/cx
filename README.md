@@ -73,10 +73,13 @@ If sign-in is interrupted, retry with `cx login work`. Switch back with `cx use 
 | `cx watch` | Refresh every 15 minutes until interrupted. |
 | `cx up work` / `cx down work` | Move a profile one position in the list. |
 | `cx remove work` / `cx restore work` | Hide or restore a profile while keeping its login and history on disk. |
+| `cx delete work` | Permanently delete the local profile, including its saved login files and history, even after `cx remove work`. |
 | `cx config` | Create the preferences file if needed and print its path. |
 | `cx --help` | Show the version and all commands. |
 
-In the dashboard, type `use work`, `up work`, or `down work` and press Enter. Use `r` to refresh and `q` to close. Recommendations never change your selection.
+Close sessions using the profile before deleting it. Deletion runs immediately and cannot be undone with `cx restore`. If you delete the selected profile, future launches use `desktop`. Run `cx add work` to start fresh with the same alias.
+
+In the dashboard, type `use work`, `up work`, `down work`, or `restore work` and press Enter. Use `r` to refresh and `q` to close. Recommendations never change your selection.
 
 Opening the dashboard refreshes quota unless the [background daemon](#background-daemon) is running. Each refresh starts one temporary Codex app server at a time. Readings become stale after a failed refresh, a quota reset, or 15 minutes.
 

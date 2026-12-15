@@ -197,7 +197,12 @@ func edit(op, name string) error {
 				return err
 			}
 			if err := os.Mkdir(dir, 0700); err != nil {
-				return fmt.Errorf("create new profile (removed profiles are preserved): %w", err)
+				if errors.Is(err, os.ErrExist) {
+					if info, statErr := os.Lstat(dir); statErr == nil && info.IsDir() {
+						return fmt.Errorf("profile %s already exists on disk. Run cx restore %s to reuse it or choose a different alias for a new profile", name, name)
+					}
+				}
+				return fmt.Errorf("create new profile: %w", err)
 			}
 			for _, item := range []string{"AGENTS.md", "skills", "agents"} {
 				src := filepath.Join(s.profile(primary), item)
@@ -217,13 +222,22 @@ func edit(op, name string) error {
 			s.Accounts = append(s.Accounts, account{Name: name})
 			return nil
 		}
-		if i < 0 {
+		if i < 0 && op != "delete" {
 			return errors.New("unknown alias")
 		}
 		switch op {
-		case "remove":
+		case "remove", "delete":
 			if name == primary {
 				return errors.New("desktop is protected")
+			}
+			if op == "delete" {
+				err := deleteProfileDir(s.profile(name))
+				if err != nil && !(i >= 0 && errors.Is(err, os.ErrNotExist)) {
+					return err
+				}
+				if i < 0 {
+					return nil
+				}
 			}
 			s.Accounts = slices.Delete(s.Accounts, i, i+1)
 			if s.Selected == name {
@@ -242,6 +256,19 @@ func edit(op, name string) error {
 		}
 		return nil
 	})
+}
+
+func deleteProfileDir(dir string) error {
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("expected profile directory at %s", path)
+		}
+	}
+	return os.RemoveAll(dir)
 }
 
 func (s *state) environment(name string) []string {

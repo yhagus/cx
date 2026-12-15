@@ -69,8 +69,122 @@ func TestProfiles(t *testing.T) {
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"add", "second"}); err == nil {
-		t.Error("silently reused removed profile")
+	if err := run([]string{"add", "second"}); err == nil || !strings.Contains(err.Error(), "cx restore second") {
+		t.Fatalf("expected restore instructions, got %v", err)
+	}
+	if err := run([]string{"restore", "second"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err = load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.index("second") < 0 || s.Selected != primary {
+		t.Fatal("expected restored profile with desktop still selected")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "login-called")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAddOccupiedPath(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	dir := filepath.Join(home, ".cx", "profiles")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"file"}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(home, filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, "link")
+	}
+	for _, name := range names {
+		if err := run([]string{"add", name}); err == nil || strings.Contains(err.Error(), "cx restore") {
+			t.Errorf("expected a filesystem error for %s, got %v", name, err)
+		}
+	}
+}
+
+func TestDeleteProfile(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	stubCodex(t, home)
+	shared := filepath.Join(home, ".codex", "skills", "example")
+	if err := write(shared, []byte("keep")); err != nil {
+		t.Fatal(err)
+	}
+	command := func(op, name string) {
+		t.Helper()
+		if err := run([]string{op, name}); err != nil {
+			t.Fatalf("%s %s: %v", op, name, err)
+		}
+	}
+	command("add", "work")
+	command("add", "spare")
+	command("use", "work")
+	command("delete", "work")
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Selected != primary || s.index("work") >= 0 || s.index("spare") < 0 {
+		t.Fatalf("unexpected state after deletion: %+v", s)
+	}
+	command("use", "spare")
+	command("add", "work")
+	command("remove", "work")
+	command("delete", "work")
+	if _, err := os.Lstat(s.profile("work")); !os.IsNotExist(err) {
+		t.Fatalf("expected profile directory to be gone, got %v", err)
+	}
+	if err := run([]string{"restore", "work"}); err == nil {
+		t.Fatal("restored deleted profile")
+	}
+	command("add", "work")
+	for _, name := range []string{"desktop", "../profiles", "missing"} {
+		if err := run([]string{"delete", name}); err == nil {
+			t.Errorf("accepted delete %q", name)
+		}
+	}
+	s, err = load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Selected != "spare" {
+		t.Fatal("deleting an unregistered profile changed selection")
+	}
+	if data, err := os.ReadFile(shared); err != nil || string(data) != "keep" {
+		t.Fatalf("shared desktop file changed: %q, %v", data, err)
+	}
+}
+
+func TestDeleteRefusesSymlinkedProfilesDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks may require extra privileges")
+	}
+	home := t.TempDir()
+	setHome(t, home)
+	if err := os.Mkdir(filepath.Join(home, ".cx"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Mkdir(filepath.Join(outside, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(home, ".cx", "profiles")); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"delete", "work"}); err == nil {
+		t.Fatal("accepted symlinked profiles directory")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "work")); err != nil {
+		t.Fatal(err)
 	}
 }
 

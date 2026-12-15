@@ -63,5 +63,10 @@ for (const command of commands) {
   cx('remove', 'work')
   cx('restore', 'work')
   assert.match(cx('accounts'), /work/)
+  cx('remove', 'work')
+  cx('delete', 'work')
+  cx('add', 'work')
+  cx('delete', 'work')
+  assert.doesNotMatch(cx('accounts'), /work/)
   env.HOME = env.USERPROFILE = mkdtempSync(join(tmpdir(), 'cx-test-'))
 }

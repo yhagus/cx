@@ -18,7 +18,7 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const version = "0.4.0"
+const version = "1.0.0"
 
 const help = `cx ` + version + ` · Codex profiles
 
@@ -31,6 +31,7 @@ cx use NAME              Select for future launches
 cx up|down NAME          Move one position
 cx restore NAME          Register a previously removed profile
 cx remove NAME           Unregister, keeping files
+cx delete NAME           Permanently delete a secondary profile and its local files
 cx accounts | status     Cached listing or compact prompt
 cx quota                 Refresh via Codex
 cx start                 Refresh tokens and quota, warm standby accounts (uses quota), start at login
@@ -116,7 +117,7 @@ func run(args []string) error {
 				return fmt.Errorf("profile %s created, sign-in failed: %w. Retry with cx login %s", name, err, name)
 			}
 			return nil
-		case "restore", "use", "remove", "up", "down":
+		case "restore", "use", "remove", "delete", "up", "down":
 			return edit(op, name)
 		case "login":
 			if name == primary || s.index(name) < 0 {
