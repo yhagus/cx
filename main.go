@@ -23,7 +23,7 @@ const version = "1.0.2"
 const help = `cx ` + version + ` · Codex profiles
 
 cx                       Start Codex with automatic chat fallback across profiles
-cx resume                Open Codex's thread picker for the selected profile
+cx resume [THREAD_ID]    Pick a thread from this directory in any profile, open it with the selected one
 cx dashboard             Open the interactive account dashboard
 cx add NAME              Create a profile and sign in through Codex
 cx login NAME            Sign in again to a secondary profile
@@ -86,6 +86,9 @@ func run(args []string) error {
 		return s.supervise()
 	}
 	in := bufio.NewScanner(os.Stdin)
+	if len(args) <= 2 && args[0] == "resume" {
+		return s.resume(args[1:], in)
+	}
 	if len(args) == 1 && args[0] == "dashboard" {
 		if running, _ := daemonRunning(s.root); running {
 			fmt.Println("cx daemon running · showing cached quota")
@@ -149,8 +152,6 @@ func run(args []string) error {
 			return err
 		}
 		return run([]string{"accounts"})
-	case "resume":
-		return s.launch(s.Selected, "resume")
 	case "watch":
 		return watch()
 	case "config":

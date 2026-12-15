@@ -5,7 +5,7 @@ Launch Codex with the profile you choose, check quota across accounts, and switc
 ```sh
 cx              # Start Codex with automatic fallback
 cx dashboard    # View quota and manage profiles
-cx resume       # Reopen a thread from the selected profile
+cx resume       # Reopen a thread from this directory, from any profile
 ```
 
 If you hit a usage limit, `cx` can continue on another registered profile. **Fallback shares the full chat, including tool results.** Only register profiles you trust with that content.
@@ -91,7 +91,11 @@ Profiles work in the same project directory. New profiles link to existing deskt
 
 ## Continue work
 
-Use `cx resume` with the original profile selected to reopen a thread. To continue under another profile without sharing the entire history, save a short summary in the project directory.
+Run `cx resume` from a project directory to list every thread started there, from all registered profiles, newest first. Pick one and it opens with the selected profile, even if another profile started it. Pass a thread ID to skip the list: `cx resume THREAD_ID`.
+
+Resuming another profile's thread hard-links its session file into the selected profile, as [fallback](#automatic-fallback-experimental) does, so both profiles see future updates. Profiles must be on the same filesystem. Avoid opening the same thread in two sessions at once. Codex's own `/resume` inside a session still lists only threads its profile already knows.
+
+To continue under another profile without sharing the entire history, save a short summary in the project directory.
 
 ```sh
 cx checkpoint refactor
