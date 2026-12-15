@@ -1,0 +1,254 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type threadInfo struct{ ID, Path string }
+type threadResult struct {
+	Thread                        threadInfo
+	Model, Cwd, ApprovalsReviewer string
+	ApprovalPolicy                json.RawMessage
+	Sandbox                       json.RawMessage
+	ReasoningEffort               string
+	ActivePermissionProfile       *struct{ ID string }
+}
+
+type session struct {
+	init      []byte
+	pending   map[string]string
+	thread    threadInfo
+	settings  threadResult
+	attempted map[string]bool
+	multiple  bool
+}
+
+func newSession() *session {
+	return &session{pending: map[string]string{}, attempted: map[string]bool{}}
+}
+
+func (c *session) observeRequest(data []byte) {
+	var m message
+	if json.Unmarshal(data, &m) != nil || len(m.ID) == 0 || m.Method == "" {
+		return
+	}
+	if m.Method == "initialize" {
+		c.init = data
+	}
+	if m.Method == "turn/start" {
+		clear(c.attempted)
+		var turn struct {
+			ThreadID, Model, Cwd, Effort, ApprovalsReviewer, Permissions string
+			ApprovalPolicy, SandboxPolicy                                json.RawMessage
+		}
+		if json.Unmarshal(m.Params, &turn) == nil && turn.ThreadID == c.thread.ID {
+			if turn.Model != "" {
+				c.settings.Model = turn.Model
+			}
+			if turn.Cwd != "" {
+				c.settings.Cwd = turn.Cwd
+			}
+			if turn.Effort != "" {
+				c.settings.ReasoningEffort = turn.Effort
+			}
+			if turn.ApprovalsReviewer != "" {
+				c.settings.ApprovalsReviewer = turn.ApprovalsReviewer
+			}
+			if len(turn.ApprovalPolicy) > 0 && string(turn.ApprovalPolicy) != "null" {
+				c.settings.ApprovalPolicy = turn.ApprovalPolicy
+			}
+			if len(turn.SandboxPolicy) > 0 && string(turn.SandboxPolicy) != "null" {
+				c.settings.Sandbox = turn.SandboxPolicy
+			}
+			if turn.Permissions != "" && (c.settings.ActivePermissionProfile == nil || turn.Permissions != c.settings.ActivePermissionProfile.ID) {
+				c.settings.Sandbox = nil
+			}
+		}
+	}
+	c.pending[string(m.ID)] = m.Method
+}
+
+func (c *session) observeResponse(data []byte) bool {
+	var m message
+	if json.Unmarshal(data, &m) != nil {
+		return false
+	}
+	if m.Method == "" {
+		id := string(m.ID)
+		method := c.pending[id]
+		delete(c.pending, id)
+		if method == "thread/start" || method == "thread/resume" {
+			var result threadResult
+			if json.Unmarshal(m.Result, &result) == nil && result.Thread.ID != "" {
+				if c.thread.ID != "" && c.thread.ID != result.Thread.ID {
+					c.multiple = true
+				}
+				c.thread = result.Thread
+				c.settings = result
+			}
+		}
+	}
+	if m.Method != "turn/completed" {
+		return false
+	}
+	var event struct {
+		ThreadID string
+		Turn     struct {
+			Status string
+			Error  struct{ CodexErrorInfo json.RawMessage }
+		}
+	}
+	return json.Unmarshal(m.Params, &event) == nil && event.ThreadID != "" && event.ThreadID == c.thread.ID &&
+		event.Turn.Status == "failed" && string(event.Turn.Error.CodexErrorInfo) == `"usageLimitExceeded"`
+}
+
+var rolloutName = regexp.MustCompile(`^[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[0-9T:-]+-([0-9a-f-]{36})\.jsonl$`)
+
+// Share just the exhausted thread. Never overwrite another profile's copy.
+func (t threadInfo) link(from, to string) (func(), error) {
+	from, err := filepath.EvalSymlinks(from)
+	if err != nil {
+		return nil, err
+	}
+	to, err = filepath.EvalSymlinks(to)
+	if err != nil {
+		return nil, err
+	}
+	t.Path, err = filepath.EvalSymlinks(t.Path)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(filepath.Join(from, "sessions"), t.Path)
+	if err != nil {
+		return nil, err
+	}
+	match := rolloutName.FindStringSubmatch(filepath.ToSlash(rel))
+	if match == nil || match[1] != t.ID {
+		return nil, errors.New("unrecognized Codex session path")
+	}
+	src, err := os.Lstat(t.Path)
+	if err != nil || !src.Mode().IsRegular() {
+		return nil, errors.New("missing session file")
+	}
+	dst := filepath.Join(to, "sessions", rel)
+	if err = os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return nil, err
+	}
+	if real, err := filepath.EvalSymlinks(filepath.Dir(dst)); err != nil || real != filepath.Dir(dst) {
+		return nil, errors.New("invalid destination path")
+	}
+	if err = os.Link(t.Path, dst); err != nil {
+		if info, e := os.Lstat(dst); e == nil && os.SameFile(src, info) {
+			return func() {}, nil
+		}
+		return nil, err
+	}
+	return func() {
+		if info, e := os.Lstat(dst); e == nil && os.SameFile(src, info) {
+			_ = os.Remove(dst)
+		}
+	}, nil
+}
+
+func packet(id string, method string, params any) []byte {
+	b, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	return b
+}
+
+func (c *session) resume(ctx context.Context, b *backend) (threadInfo, error) {
+	if _, err := b.request(ctx, c.init); err != nil {
+		return threadInfo{}, err
+	}
+	if err := b.send([]byte(`{"method":"initialized"}`)); err != nil {
+		return threadInfo{}, err
+	}
+	var policy struct{ Type string }
+	if json.Unmarshal(c.settings.Sandbox, &policy) != nil {
+		return threadInfo{}, errors.New("unknown sandbox")
+	}
+	sandbox := map[string]string{"readOnly": "read-only", "workspaceWrite": "workspace-write", "dangerFullAccess": "danger-full-access"}[policy.Type]
+	if sandbox == "" {
+		return threadInfo{}, errors.New("unsupported sandbox")
+	}
+	params := map[string]any{"threadId": c.thread.ID, "cwd": c.settings.Cwd, "model": c.settings.Model, "approvalPolicy": c.settings.ApprovalPolicy, "approvalsReviewer": c.settings.ApprovalsReviewer, "sandbox": sandbox}
+	result, err := b.request(ctx, packet("cx-resume", "thread/resume", params))
+	if err != nil {
+		return threadInfo{}, err
+	}
+	var resumed threadResult
+	if json.Unmarshal(result, &resumed) != nil || resumed.Thread.ID != c.thread.ID || string(resumed.Sandbox) != string(c.settings.Sandbox) || string(resumed.ApprovalPolicy) != string(c.settings.ApprovalPolicy) || resumed.ApprovalsReviewer != c.settings.ApprovalsReviewer || resumed.Model != c.settings.Model || resumed.Cwd != c.settings.Cwd {
+		return threadInfo{}, errors.New("thread or settings mismatch")
+	}
+	before, e1 := os.Stat(c.thread.Path)
+	after, e2 := os.Stat(resumed.Thread.Path)
+	if e1 != nil || e2 != nil || !os.SameFile(before, after) {
+		return threadInfo{}, errors.New("resumed a different session file")
+	}
+	return resumed.Thread, nil
+}
+
+func (c *session) fallback(ctx context.Context, s *state, active string) (*backend, string, error) {
+	if c.multiple || len(c.pending) > 0 || len(c.init) == 0 {
+		return nil, "", errors.New("cannot switch with multiple threads or outstanding requests")
+	}
+	current, err := load()
+	if err != nil || current.index(active) < 0 {
+		return nil, "", errors.New("cannot reload profiles")
+	}
+	_, owner, err := current.probe(ctx, active)
+	if err != nil || owner == "" {
+		return nil, "", errors.New("cannot verify active account")
+	}
+	c.attempted[strings.ToLower(owner)] = true
+	for _, a := range current.Accounts {
+		if a.Name == active || ctx.Err() != nil {
+			continue
+		}
+		row, email, err := current.probe(ctx, a.Name)
+		key := strings.ToLower(email)
+		if err != nil || key == "" || c.attempted[key] || !row.available(time.Now()) {
+			continue
+		}
+		c.attempted[key] = true
+		undo, err := c.thread.link(s.profile(active), s.profile(a.Name))
+		if err != nil {
+			s.report(a.Name, "cannot link session file")
+			continue
+		}
+		b, err := s.startServer(ctx, a.Name)
+		if err != nil {
+			undo()
+			continue
+		}
+		timeout, cancel := context.WithTimeout(ctx, 20*time.Second)
+		t, err := c.resume(timeout, b)
+		cancel()
+		if err == nil {
+			c.thread = t
+			return b, a.Name, nil
+		}
+		b.stop()
+		undo()
+		s.report(a.Name, fmt.Sprintf("resume failed: %v", err))
+	}
+	return nil, "", errors.New("no standby profile could resume this chat")
+}
+
+func (c *session) continuation() []byte {
+	params := map[string]any{
+		"threadId": c.thread.ID,
+		"input":    []map[string]string{{"type": "text", "text": "Continue the interrupted task from this conversation. Check what already completed before taking further action. Do not repeat completed actions."}},
+	}
+	if c.settings.ReasoningEffort != "" {
+		params["effort"] = c.settings.ReasoningEffort
+	}
+	return packet("cx-continue", "turn/start", params)
+}

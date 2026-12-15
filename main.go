@@ -18,7 +18,9 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const help = `cx 0.1.2 · Codex profiles
+const version = "0.2.0"
+
+const help = `cx ` + version + ` · Codex profiles
 
 cx                       Interactive dashboard
 cx add NAME              Create a profile and sign in through Codex
@@ -27,7 +29,8 @@ cx use NAME              Select for future launches
 cx up|down NAME          Move one position
 cx restore NAME          Register a previously removed profile
 cx remove NAME           Unregister, keeping files
-cx run                   Start Codex in this directory
+cx run                   Start Codex with configured fallback and warm-up
+cx run --auto            Enable chat sharing on fallback and standby warm-up for this run
 cx resume                Open Codex's thread picker for the selected profile
 cx accounts | status     Cached listing or compact prompt
 cx quota                 Refresh via Codex
@@ -36,6 +39,8 @@ cx checkpoint TASK       Save a local note from stdin, end with EOF
 cx recover TASK          Preview a saved note
 cx handoff TASK          Review before starting a new thread
 cx forget TASK           Delete a saved note
+cx update                Install the latest stable cx binary
+cx update --check        Check for updates without installing
 cx config | doctor       Create preferences or inspect setup
 cx --licenses            Show third-party license terms`
 
@@ -55,6 +60,12 @@ func run(args []string) error {
 		fmt.Println(help)
 		return nil
 	}
+	if len(args) > 0 && args[0] == "update" {
+		if len(args) > 2 || len(args) == 2 && args[1] != "--check" {
+			return errors.New("usage: cx update [--check]")
+		}
+		return update(len(args) == 2)
+	}
 	s, err := load()
 	if err != nil {
 		return err
@@ -69,6 +80,11 @@ func run(args []string) error {
 			return err
 		}
 		return dashboard(context.Background(), in)
+	}
+	if len(args) == 2 && args[0] == "run" && args[1] == "--auto" {
+		s.prefs.Fallback.Enabled = true
+		s.prefs.Warmup.Enabled = true
+		return s.supervise()
 	}
 	if len(args) == 2 {
 		op, name := args[0], args[1]
@@ -120,7 +136,7 @@ func run(args []string) error {
 		}
 		return run([]string{"accounts"})
 	case "run":
-		return s.launch(s.Selected)
+		return s.supervise()
 	case "resume":
 		return s.launch(s.Selected, "resume")
 	case "watch":

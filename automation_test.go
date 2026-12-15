@@ -1,0 +1,229 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const testThread = "01a2777e-7d55-7832-9daa-2bedd5f7297c"
+
+func sessionPath(home string) string {
+	return filepath.Join(home, "sessions", "2026", "12", "15", "rollout-2026-12-15T09-18-28-"+testThread+".jsonl")
+}
+
+func fakeServer() {
+	home := os.Getenv("CODEX_HOME")
+	name := filepath.Base(home)
+	path := sessionPath(home)
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var req message
+		if json.Unmarshal(scanner.Bytes(), &req) != nil {
+			os.Exit(2)
+		}
+		var result any = map[string]string{}
+		switch req.Method {
+		case "initialized":
+			continue
+		case "account/read":
+			email := name + "@example.org"
+			if name == "duplicate" {
+				email = ".codex@example.org"
+			}
+			result = map[string]any{"account": map[string]string{"email": email, "type": "chatgpt"}}
+		case "account/rateLimits/read":
+			result = map[string]any{"rateLimits": map[string]any{"primary": window{Minutes: 300, Reset: time.Now().Unix() + 600}}}
+		case "thread/start", "thread/resume":
+			if req.Method == "thread/start" {
+				if os.MkdirAll(filepath.Dir(path), 0700) != nil || os.WriteFile(path, []byte("test history"), 0600) != nil {
+					os.Exit(2)
+				}
+			} else {
+				data, _ := os.ReadFile(path)
+				if name == "broken" || string(data) != "test history" || !strings.Contains(string(req.Params), testThread) {
+					fmt.Printf(`{"id":%s,"error":{"code":-1}}`+"\n", req.ID)
+					continue
+				}
+			}
+			result = map[string]any{"thread": threadInfo{testThread, path}, "sandbox": map[string]string{"type": "readOnly"}, "model": "mock", "cwd": "/project", "approvalPolicy": "on-request", "approvalsReviewer": "user"}
+		case "turn/start":
+			fmt.Printf(`{"id":%s,"result":{}}`+"\n", req.ID)
+			if name == ".codex" {
+				fmt.Printf(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`+"\n", testThread)
+			} else if strings.Contains(string(req.Params), testThread) && strings.Contains(string(req.Params), "Continue the interrupted task") {
+				fmt.Printf(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"completed"}}}`+"\n", testThread)
+			}
+			continue
+		}
+		json.NewEncoder(os.Stdout).Encode(map[string]any{"id": req.ID, "result": result})
+	}
+}
+
+func fakeWarm() {
+	data, _ := io.ReadAll(os.Stdin)
+	cwd, _ := os.Getwd()
+	if !strings.HasPrefix(filepath.Base(cwd), "cx-warm-") {
+		os.Exit(3)
+	}
+	f, err := os.OpenFile(filepath.Join(os.Getenv("CODEX_HOME"), "requests"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		os.Exit(4)
+	}
+	fmt.Fprintln(f, os.Args, string(data))
+	f.Close()
+}
+
+func automationHome(t *testing.T) *state {
+	t.Helper()
+	home := t.TempDir()
+	setHome(t, home)
+	stubCodex(t, home)
+	t.Setenv("CX_TEST_AUTOMATION", "1")
+	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"duplicate", "broken", "spare"} {
+		if err := edit("add", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestFiveHourOnly(t *testing.T) {
+	now := time.Now()
+	full := &window{Minutes: 300, Reset: now.Unix() + 60}
+	week := &window{Minutes: 10080, Reset: now.Unix() + 600}
+	a := account{Checked: now.Unix(), Limits: limits{Primary: week, Secondary: full}}
+	if a.warmUntil(now) != full.Reset {
+		t.Fatal("missed five-hour secondary window")
+	}
+	full.Used = 1
+	if a.warmUntil(now) != 0 {
+		t.Fatal("weekly triggered warmup")
+	}
+	full.Used = 0
+	week.Used = 100
+	if a.warmUntil(now) != 0 {
+		t.Fatal("exhausted account warmed")
+	}
+	week.Used = 0
+	a.Failed = true
+	if a.warmUntil(now) != 0 {
+		t.Fatal("stale reading warmed")
+	}
+}
+
+func TestWarmup(t *testing.T) {
+	s := automationHome(t)
+	if s.prefs.Warmup.Model != "gpt-6.3-astra" {
+		t.Fatal("default model")
+	}
+	if err := os.WriteFile(filepath.Join(s.root, "config.toml"), []byte("[warmup]\nenabled=true\nmodel='custom'\nprompt='test prompt'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active atomic.Value
+	active.Store(primary)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { s.checkStandby(t.Context(), &active) })
+	}
+	wg.Wait()
+	for _, name := range []string{primary, "duplicate", "broken", "spare"} {
+		data, err := os.ReadFile(filepath.Join(s.profile(name), "requests"))
+		if name == primary || name == "duplicate" {
+			if !os.IsNotExist(err) {
+				t.Fatalf("warmed active login %s", name)
+			}
+		} else if err != nil || strings.Count(string(data), "test prompt") != 1 || !strings.Contains(string(data), "--model custom") || !strings.Contains(string(data), "--ephemeral") {
+			t.Fatalf("%s: %s %v", name, data, err)
+		}
+	}
+}
+
+type fakeTerminal struct {
+	ctx      context.Context
+	requests chan []byte
+	replies  chan []byte
+}
+
+func (f fakeTerminal) SetReadLimit(int64) {}
+func (f fakeTerminal) Close() error       { return nil }
+func (f fakeTerminal) ReadMessage() (int, []byte, error) {
+	select {
+	case <-f.ctx.Done():
+		return 0, nil, io.EOF
+	case msg := <-f.requests:
+		return 1, msg, nil
+	}
+}
+func (f fakeTerminal) WriteMessage(_ int, b []byte) error { f.replies <- b; return nil }
+func (f fakeTerminal) WriteJSON(v any) error              { b, _ := json.Marshal(v); return f.WriteMessage(1, b) }
+
+func TestContinuousFallback(t *testing.T) {
+	s := automationHome(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	f := fakeTerminal{ctx, make(chan []byte, 8), make(chan []byte, 30)}
+	var active atomic.Value
+	active.Store(primary)
+	done := make(chan error, 1)
+	go func() { done <- s.bridge(ctx, f, &active) }()
+	f.requests <- packet("a", "initialize", nil)
+	f.requests <- []byte(`{"method":"initialized"}`)
+	f.requests <- packet("b", "thread/start", nil)
+	f.requests <- packet("c", "turn/start", nil)
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("fallback timed out")
+		case err := <-done:
+			t.Fatalf("connection closed: %v", err)
+		case line := <-f.replies:
+			if strings.Contains(string(line), "cx-continue") {
+				t.Fatal("internal reply exposed")
+			}
+			if !strings.Contains(string(line), `"status":"completed"`) {
+				continue
+			}
+			if active.Load() != "spare" {
+				t.Fatal("wrong standby")
+			}
+			if _, err := os.Stat(sessionPath(s.profile("broken"))); !os.IsNotExist(err) {
+				t.Fatal("failed resume left history behind")
+			}
+			cancel()
+			<-done
+			return
+		}
+	}
+}
+
+func TestOnlyTerminalUsageTriggers(t *testing.T) {
+	c := newSession()
+	c.thread.ID = "chat"
+	for _, info := range []string{"rateLimitExceeded", "serverOverloaded", "usageLimitExceeded"} {
+		got := c.observeResponse([]byte(fmt.Sprintf(`{"method":"turn/completed","params":{"threadId":"chat","turn":{"status":"failed","error":{"codexErrorInfo":%q}}}}`, info)))
+		if got != (info == "usageLimitExceeded") {
+			t.Error(info)
+		}
+	}
+}

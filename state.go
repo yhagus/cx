@@ -19,9 +19,28 @@ const defaults = `[dashboard]
 show_email = false
 warning_percent = 20
 critical_percent = 10
+
+[fallback]
+# Shares the current chat with other registered profiles on exhaustion.
+enabled = false
+
+[warmup]
+# Sends a short request to each full standby account.
+enabled = false
+model = "gpt-6.3-astra"
+reasoning_effort = "low"
+prompt = "Reply with OK."
 `
 
 type settings struct {
+	Fallback struct{ Enabled bool }
+	Warmup   struct {
+		Enabled bool
+		Model   string
+		Effort  string `toml:"reasoning_effort"`
+		Prompt  string
+	}
+
 	Dashboard struct {
 		ShowEmail bool `toml:"show_email"`
 		Warning   int  `toml:"warning_percent"`
@@ -31,6 +50,7 @@ type settings struct {
 
 type state struct {
 	Selected string
+	Warmed   map[string]int64 `json:",omitempty"`
 	Accounts []account
 	root     string
 	project  string
@@ -81,6 +101,10 @@ func load() (*state, error) {
 	}
 	if _, err = toml.DecodeFile(filepath.Join(root, "config.toml"), &s.prefs); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+	w := s.prefs.Warmup
+	if strings.TrimSpace(w.Model) == "" || strings.TrimSpace(w.Prompt) == "" || !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh"}, w.Effort) {
+		return nil, errors.New("warmup requires a model, prompt and valid reasoning_effort")
 	}
 	p := s.prefs.Dashboard
 	if p.Critical < 1 || p.Warning < p.Critical || p.Warning > 100 {

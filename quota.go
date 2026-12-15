@@ -120,7 +120,7 @@ func (s *state) readQuota(ctx context.Context, name string) (limits, string, err
 	r := rpc{in, bufio.NewScanner(out)}
 	r.out.Buffer(nil, 2<<20)
 	var init json.RawMessage
-	if err = r.call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "cx", "version": "0.1.2"}}, &init); err != nil {
+	if err = r.call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "cx", "version": version}}, &init); err != nil {
 		return limits{}, "", err
 	}
 	if _, err = fmt.Fprintln(in, `{"method":"initialized"}`); err != nil {
@@ -146,31 +146,45 @@ func (s *state) readQuota(ctx context.Context, name string) (limits, string, err
 	return q.RateLimits, user.Account.Email, nil
 }
 
+func (s *state) probe(ctx context.Context, name string) (account, string, error) {
+	l, email, err := s.readQuota(ctx, name)
+	if ctx.Err() != nil {
+		return account{}, "", ctx.Err()
+	}
+	var row account
+	e := change(func(current *state) error {
+		i := current.index(name)
+		if i < 0 {
+			return errors.New("profile removed")
+		}
+		row = current.Accounts[i]
+		row.Failed = err != nil
+		if err == nil {
+			row.Checked = time.Now().Unix()
+			row.Limits = l
+		}
+		current.Accounts[i] = row
+		return nil
+	})
+	if e != nil {
+		return account{}, "", fmt.Errorf("saving quota: %w", e)
+	}
+	return row, email, err
+}
+
 func (s *state) refresh(ctx context.Context) error {
 	for _, a := range s.Accounts {
+		row, email, err := s.probe(ctx, a.Name)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		l, email, err := s.readQuota(ctx, a.Name)
+		if err != nil && row.Name == "" {
+			return err
+		}
 		if err != nil {
 			fmt.Printf("%s · %v\n", a.Name, err)
 		} else if s.prefs.Dashboard.ShowEmail {
 			fmt.Println(a.Name, clean(email))
-		}
-		if e := change(func(current *state) error {
-			i := current.index(a.Name)
-			if i < 0 {
-				return nil
-			}
-			row := &current.Accounts[i]
-			row.Failed = err != nil
-			if err == nil {
-				row.Checked = time.Now().Unix()
-				row.Limits = l
-			}
-			return nil
-		}); e != nil {
-			return e
 		}
 	}
 	return nil

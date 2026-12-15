@@ -2,6 +2,10 @@
 
 One person manages their own ChatGPT accounts through a Go terminal companion to the official Codex installation. The default runs on demand. An optional foreground watcher refreshes quota data every 15 minutes. Codex handles sign-in and renewal.
 
+## Experimental supervised runs
+
+The first-release behavior below remains the default. With fallback explicitly enabled, `cx run` can resume the current thread under another registered login on a terminal usage-limit error. It shares the session file across those profiles. Warm-up is a separate opt-in setting. See the [automation guide](../README.md#automatic-fallback-and-warm-up-experimental) for prerequisites and limitations.
+
 ## Account dashboard
 
 Display a unique user-defined alias for each account. Reveal email addresses only on request. Let the owner reorder accounts in the dashboard and save that order locally.

@@ -203,6 +203,16 @@ func TestOrder(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("CX_TEST_AUTOMATION") == "1" && len(os.Args) > 1 {
+		if os.Args[1] == "app-server" {
+			fakeServer()
+			os.Exit(0)
+		}
+		if os.Args[1] == "exec" {
+			fakeWarm()
+			os.Exit(0)
+		}
+	}
 	if len(os.Args) == 2 && os.Args[1] == "login" {
 		if os.Getenv("OPENAI_API_KEY") != "" || os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "login-called"), nil, 0600) != nil {
 			os.Exit(1)
