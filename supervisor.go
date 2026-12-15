@@ -51,7 +51,7 @@ func (s *state) supervise() error {
 	})}
 	go server.Serve(listener)
 	defer server.Close()
-	s.shareDisplayOrWarn(s.Selected)
+	s.shareSettingsOrWarn(s.Selected)
 	cmd := exec.Command("codex", "--remote", "unix://"+socket)
 	cmd.Env = s.environment(s.Selected)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

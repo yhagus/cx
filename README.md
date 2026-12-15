@@ -87,7 +87,7 @@ Opening the dashboard refreshes quota unless the [background daemon](#background
 
 Each new profile has its own Codex home under `~/.cx/profiles/`. Codex manages sign-in and token renewal. A profile name is just a label. To check which account you signed in to, set `show_email = true` under `[dashboard]` and refresh. Keep it off in shared terminals and logs.
 
-Profiles work in the same project directory. New profiles link to existing desktop `AGENTS.md`, `skills`, and `agents` entries. Edits to linked files also affect the desktop profile. If Windows blocks a symlink, cx warns and skips it. Each time cx starts Codex with another profile, it copies the `[tui]` display settings from `~/.codex/config.toml`, such as `status_line`, into that profile's `config.toml`, so the terminal looks the same. Set them in the desktop config; cx overwrites those keys in other profiles. Configure model preferences and MCP servers separately for each profile.
+Profiles work in the same project directory. New profiles link to existing desktop `AGENTS.md`, `skills`, and `agents` entries. Edits to linked files also affect the desktop profile. If Windows blocks a symlink, cx warns and skips it. Each time cx starts Codex with another profile, it copies the model, reasoning, approval, sandbox and project trust settings, plus the `[tui]` display settings, from `~/.codex/config.toml` into that profile's `config.toml`. Set them in the desktop config; cx overwrites those keys in other profiles. MCP servers, plugins, hooks and model providers stay separate for each profile. If the other account's plan can't use the desktop model, Codex fails in that profile.
 
 ## Continue work
 
