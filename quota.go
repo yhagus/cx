@@ -26,10 +26,11 @@ type limits struct {
 }
 
 type account struct {
-	Name    string
-	Checked int64
-	Failed  bool
-	Limits  limits
+	Name      string
+	LoginHash string `json:",omitempty"`
+	Checked   int64
+	Failed    bool
+	Limits    limits
 }
 
 func (a account) windows() []window {
@@ -165,6 +166,7 @@ func (s *state) checkQuota(ctx context.Context, name string, renew bool) (accoun
 		row.Failed = err != nil
 		if err == nil {
 			row.Checked = time.Now().Unix()
+			row.LoginHash = loginHash(email)
 			row.Limits = l
 		}
 		current.Accounts[i] = row

@@ -11,43 +11,51 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
 
-func (s *state) launchProfile(parent context.Context) string {
-	if len(s.Accounts) < 2 {
+func (s *state) launchProfile(now time.Time) string {
+	i := s.index(s.Selected)
+	if i < 0 {
 		return s.Selected
 	}
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-	defer cancel()
-	row, owner, err := s.probe(ctx, s.Selected)
-	if err == nil && row.available(time.Now()) {
+	selected := s.Accounts[i]
+	if selected.stale(now) || selected.available(now) || selected.LoginHash == "" {
+		return s.Selected
+	}
+	if len(selected.windows()) == 0 && selected.Limits.Reached == "" {
 		return s.Selected
 	}
 	for _, a := range s.Accounts {
-		if ctx.Err() != nil {
-			break
-		}
-		if a.Name == s.Selected {
-			continue
-		}
-		row, email, err := s.probe(ctx, a.Name)
-		if err == nil && email != "" && !strings.EqualFold(email, owner) && row.available(time.Now()) {
+		if a.LoginHash != "" && a.LoginHash != selected.LoginHash && a.available(now) {
 			return a.Name
 		}
 	}
 	return s.Selected
 }
 
+func (s *state) refreshLaunchQuota(ctx context.Context) {
+	if running, _ := daemonRunning(s.root); running {
+		return
+	}
+	for _, a := range s.Accounts {
+		if ctx.Err() != nil {
+			return
+		}
+		if a.Name == s.Selected || a.stale(time.Now()) || a.LoginHash == "" {
+			s.probe(ctx, a.Name)
+		}
+	}
+}
+
 func (s *state) supervise() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var active atomic.Value
-	name := s.launchProfile(ctx)
+	name := s.launchProfile(time.Now())
 	active.Store(name)
 	dir, err := os.MkdirTemp("", "cx-*")
 	if err != nil {
@@ -82,7 +90,13 @@ func (s *state) supervise() error {
 	cmd := exec.Command("codex", "--remote", "unix://"+socket)
 	cmd.Env = s.environment(name)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if len(s.Accounts) > 1 {
+		go s.refreshLaunchQuota(ctx)
+	}
+	return cmd.Wait()
 }
 
 type backend struct {

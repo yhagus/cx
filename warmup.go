@@ -23,9 +23,16 @@ func (a account) warmUntil(now time.Time) int64 {
 	return 0
 }
 
+func loginHash(email string) string {
+	if strings.TrimSpace(email) == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email)))))
+}
+
 func claimWarmup(name, email string, until int64) (bool, error) {
 	claimed := false
-	key := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email)))))
+	key := loginHash(email)
 	err := change(func(s *state) error {
 		now := time.Now().Unix()
 		if s.index(name) < 0 || until <= now || s.Warmed[key] > now {

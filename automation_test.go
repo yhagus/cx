@@ -281,11 +281,20 @@ func TestLaterChatReplacesEarlierOne(t *testing.T) {
 
 func TestLaunchProfile(t *testing.T) {
 	s := automationHome(t)
-	if got := s.launchProfile(t.Context()); got != primary {
-		t.Fatalf("available selected profile: got %s", got)
+	if got := s.launchProfile(time.Now()); got != primary {
+		t.Fatalf("uncached selected profile: got %s", got)
 	}
 	t.Setenv("CX_TEST_EMPTY", ".codex")
-	if got := s.launchProfile(t.Context()); got != "broken" {
+	s.refreshLaunchQuota(t.Context())
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CX_TEST_EMPTY", "")
+	if got := s.launchProfile(time.Now().Add(15 * time.Minute)); got != primary {
+		t.Fatalf("stale cache: got %s", got)
+	}
+	if got := s.launchProfile(time.Now()); got != "broken" {
 		t.Fatalf("expected first distinct login after duplicate, got %s", got)
 	}
 	saved, err := load()
