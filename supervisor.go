@@ -11,17 +11,44 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
 
+func (s *state) launchProfile(parent context.Context) string {
+	if len(s.Accounts) < 2 {
+		return s.Selected
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	row, owner, err := s.probe(ctx, s.Selected)
+	if err == nil && row.available(time.Now()) {
+		return s.Selected
+	}
+	for _, a := range s.Accounts {
+		if ctx.Err() != nil {
+			break
+		}
+		if a.Name == s.Selected {
+			continue
+		}
+		row, email, err := s.probe(ctx, a.Name)
+		if err == nil && email != "" && !strings.EqualFold(email, owner) && row.available(time.Now()) {
+			return a.Name
+		}
+	}
+	return s.Selected
+}
+
 func (s *state) supervise() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var active atomic.Value
-	active.Store(s.Selected)
+	name := s.launchProfile(ctx)
+	active.Store(name)
 	dir, err := os.MkdirTemp("", "cx-*")
 	if err != nil {
 		return err
@@ -51,9 +78,9 @@ func (s *state) supervise() error {
 	})}
 	go server.Serve(listener)
 	defer server.Close()
-	s.shareSettingsOrWarn(s.Selected)
+	s.shareSettingsOrWarn(name)
 	cmd := exec.Command("codex", "--remote", "unix://"+socket)
-	cmd.Env = s.environment(s.Selected)
+	cmd.Env = s.environment(name)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }

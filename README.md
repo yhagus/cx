@@ -117,6 +117,8 @@ After confirmation, cx starts a new conversation with the note as its prompt. Au
 
 Every `cx` session starts with fallback enabled. Older `[fallback].enabled` and `[warmup].enabled` settings are ignored.
 
+With multiple profiles, plain `cx` checks live quota before opening Codex. It tries your selected profile first, then other profiles in dashboard order if quota is exhausted or unavailable. If no usable profile is confirmed within 10 seconds, it opens your selected profile. The switch applies only to this session.
+
 On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profiles in dashboard order. It skips duplicate emails, failed or stale readings, and exhausted accounts. It keeps the terminal open, resumes the same thread ID on the next eligible account, then sends a new continuation message. The failed turn stays in history. Review any interrupted external actions, since a model may repeat work. A network failure or ordinary rate limit does not trigger a switch. The selected profile for future launches stays unchanged.
 
 This uses a local Unix socket, Codex's `--remote` interface and a hard link to the chat's JSONL file. The profiles must be on the same filesystem. The link persists, so future chat updates are visible in both profiles. Avoid opening the same chat in two sessions at once. Authentication stays separate. Profile-specific integrations can differ and running tools cannot move between servers.

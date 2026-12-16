@@ -59,7 +59,11 @@ func fakeServer() {
 			}
 			result = map[string]any{"account": map[string]string{"email": email, "type": "chatgpt"}}
 		case "account/rateLimits/read":
-			result = map[string]any{"rateLimits": map[string]any{"primary": window{Minutes: 300, Reset: time.Now().Unix() + 600}}}
+			var used float64
+			if name == os.Getenv("CX_TEST_EMPTY") {
+				used = 100
+			}
+			result = map[string]any{"rateLimits": map[string]any{"primary": window{Used: used, Minutes: 300, Reset: time.Now().Unix() + 600}}}
 		case "thread/start", "thread/resume":
 			if strings.Contains(string(req.Params), `"ephemeral":true`) {
 				result = map[string]any{"thread": map[string]any{"id": "helper", "path": nil, "ephemeral": true}}
@@ -272,5 +276,20 @@ func TestLaterChatReplacesEarlierOne(t *testing.T) {
 	}
 	if len(c.pending) != 0 || c.thread.ID != "second" {
 		t.Fatalf("thread %q, pending %v", c.thread.ID, c.pending)
+	}
+}
+
+func TestLaunchProfile(t *testing.T) {
+	s := automationHome(t)
+	if got := s.launchProfile(t.Context()); got != primary {
+		t.Fatalf("available selected profile: got %s", got)
+	}
+	t.Setenv("CX_TEST_EMPTY", ".codex")
+	if got := s.launchProfile(t.Context()); got != "broken" {
+		t.Fatalf("expected first distinct login after duplicate, got %s", got)
+	}
+	saved, err := load()
+	if err != nil || saved.Selected != primary {
+		t.Fatalf("selection changed: %v, %v", saved, err)
 	}
 }
