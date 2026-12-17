@@ -18,12 +18,12 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const version = "1.0.10"
+const version = "1.0.11"
 
 const help = `cx ` + version + ` · Codex profiles
 
 cx                       Start Codex with automatic chat fallback across profiles
-cx resume [THREAD_ID]    Pick a thread from this directory in any profile, open it with the selected one
+cx resume [THREAD_ID]    Pick a thread from this directory in any profile, open it with an available profile
 cx dashboard             Open the interactive account dashboard
 cx add NAME              Create a profile and sign in through Codex
 cx login NAME            Sign in again to a secondary profile
@@ -184,6 +184,13 @@ func (s *state) launch(name string, args ...string) error {
 	return launch(path, args, s.environment(name))
 }
 
+func (s *state) launchChat(name string, args ...string) error {
+	if err := s.saveLaunchProfile(name); err != nil {
+		return err
+	}
+	return s.launch(name, args...)
+}
+
 func (s *state) note(op, task string, in *bufio.Scanner) error {
 	path := s.notePath(task)
 	switch op {
@@ -220,11 +227,15 @@ func (s *state) note(op, task string, in *bufio.Scanner) error {
 	if !terminal(os.Stdin) || !terminal(os.Stdout) {
 		return errors.New("review requires a terminal")
 	}
-	fmt.Printf("Send this note to a new %s thread? Type yes: ", s.Selected)
+	name, err := s.chooseLaunchProfile(context.Background())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Send this note to a new %s thread? Type yes: ", name)
 	if !in.Scan() || in.Text() != "yes" {
 		return in.Err()
 	}
-	return s.launch(s.Selected, "Continue from this reviewed task summary:\n"+string(data))
+	return s.launchChat(name, "Continue from this reviewed task summary:\n"+string(data))
 }
 
 func watch() error {

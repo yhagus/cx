@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -191,7 +192,7 @@ func (s *state) resume(args []string, in *bufio.Scanner) error {
 			return nil
 		}
 		now := time.Now()
-		fmt.Printf("Threads in %s · resuming with %s\n", s.project, s.Selected)
+		fmt.Printf("Threads in %s\n", s.project)
 		for i, t := range threads[:min(len(threads), pickerLimit)] {
 			title := clean(t.Title)
 			if title == "" {
@@ -215,8 +216,14 @@ func (s *state) resume(args []string, in *bufio.Scanner) error {
 		}
 		chosen = &threads[n-1]
 	}
-	if err := s.adopt(*chosen); err != nil {
+	name, err := s.chooseLaunchProfile(context.Background())
+	if err != nil {
 		return err
 	}
-	return s.launch(s.Selected, "resume", chosen.ID)
+	target := *s
+	target.Selected = name
+	if err := target.adopt(*chosen); err != nil {
+		return err
+	}
+	return s.launchChat(name, "resume", chosen.ID)
 }

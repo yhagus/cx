@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -62,11 +61,8 @@ func (a account) stale(t time.Time) bool {
 }
 
 func (a account) exhausted(t time.Time) bool {
-	if !a.recent(t) {
-		return false
-	}
-	// A reset in one window does not clear a limit in another.
-	for _, w := range slices.Backward(a.windows()) {
+	// A failed or overdue refresh cannot clear a known limit before its reset.
+	for _, w := range a.windows() {
 		if w.Used == 100 && w.Minutes > 0 && w.Reset > t.Unix() {
 			return true
 		}

@@ -340,3 +340,49 @@ func TestLaunchProfileChecksBothQuotaWindows(t *testing.T) {
 		})
 	}
 }
+
+func TestExhaustionOutlivesRefreshInterval(t *testing.T) {
+	now := time.Unix(10000, 0)
+	a := account{Checked: 9100, Limits: limits{
+		Primary:   &window{Minutes: 300, Used: 100, Reset: 10100},
+		Secondary: &window{Minutes: 10080, Used: 100, Reset: 20000},
+	}}
+	if !a.exhausted(now) {
+		t.Fatal("forgot exhaustion at cache expiry")
+	}
+	a.Failed = true
+	if !a.exhausted(time.Unix(10100, 0)) {
+		t.Fatal("failed refresh or short reset cleared weekly limit")
+	}
+	if a.exhausted(time.Unix(20000, 0)) {
+		t.Fatal("weekly limit survived its reset")
+	}
+	a.Limits.Secondary.Used = 40
+	if !a.exhausted(now) {
+		t.Fatal("forgot short limit")
+	}
+	a.Limits.Primary.Used = 0
+	if a.exhausted(now) || a.available(now) {
+		t.Fatal("stale positive quota should be unknown")
+	}
+}
+
+func TestLaunchWithExpiredWeeklyReading(t *testing.T) {
+	s := automationHome(t)
+	now := time.Now()
+	for i := range s.Accounts {
+		a := &s.Accounts[i]
+		a.Checked = now.Add(-time.Hour).Unix()
+		a.Limits = limits{
+			Primary:   &window{Minutes: 300, Reset: now.Unix() - 1},
+			Secondary: &window{Minutes: 10080, Used: 100, Reset: now.Unix() + 86400},
+		}
+	}
+	if got, err := s.chooseLaunchProfile(t.Context()); err == nil || got != "" {
+		t.Fatalf("all exhausted: got %q, %v", got, err)
+	}
+	s.Accounts[s.index("spare")].Limits.Secondary.Used = 30
+	if got, err := s.chooseLaunchProfile(t.Context()); err != nil || got != "spare" {
+		t.Fatalf("expected live check of spare, got %q, %v", got, err)
+	}
+}

@@ -23,7 +23,7 @@ func (s *state) launchProfile(now time.Time) string {
 		return s.Selected
 	}
 	selected := s.Accounts[i]
-	if selected.LoginHash == "" || !selected.exhausted(now) {
+	if !selected.exhausted(now) {
 		return s.Selected
 	}
 	for _, a := range s.Accounts {
@@ -31,7 +31,27 @@ func (s *state) launchProfile(now time.Time) string {
 			return a.Name
 		}
 	}
-	return s.Selected
+	return ""
+}
+
+func (s *state) chooseLaunchProfile(ctx context.Context) (string, error) {
+	now := time.Now()
+	if name := s.launchProfile(now); name != "" {
+		return name, nil
+	}
+	// Only wait for live checks when the selected profile is blocked
+	// and there is no fresh alternative.
+	selected := s.Accounts[s.index(s.Selected)]
+	for _, a := range s.Accounts {
+		if a.Name == selected.Name || a.exhausted(now) || (a.LoginHash != "" && a.LoginHash == selected.LoginHash) {
+			continue
+		}
+		row, _, err := s.probe(ctx, a.Name)
+		if err == nil && row.LoginHash != "" && row.LoginHash != selected.LoginHash && row.available(time.Now()) {
+			return row.Name, nil
+		}
+	}
+	return "", fmt.Errorf("%s is out of quota and no other login has verified availability. Run cx quota to refresh", s.Selected)
 }
 
 func (s *state) saveLaunchProfile(name string) error {
@@ -65,7 +85,10 @@ func (s *state) supervise() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var active atomic.Value
-	name := s.launchProfile(time.Now())
+	name, err := s.chooseLaunchProfile(ctx)
+	if err != nil {
+		return err
+	}
 	active.Store(name)
 	dir, err := os.MkdirTemp("", "cx-*")
 	if err != nil {
