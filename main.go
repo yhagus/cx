@@ -18,7 +18,7 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const version = "1.0.8"
+const version = "1.0.9"
 
 const help = `cx ` + version + ` · Codex profiles
 
