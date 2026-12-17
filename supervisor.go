@@ -37,7 +37,20 @@ func (s *state) launchProfile(now time.Time) string {
 	return s.Selected
 }
 
-func (s *state) refreshLaunchQuota(ctx context.Context) {
+func (s *state) saveLaunchProfile(name string) error {
+	if name == s.Selected {
+		return nil
+	}
+	return change(func(current *state) error {
+		// Respect a concurrent cx use or a profile removed during startup.
+		if current.Selected == s.Selected && current.index(name) >= 0 {
+			current.Selected = name
+		}
+		return nil
+	})
+}
+
+func (s *state) refreshLaunchQuota(ctx context.Context, launched string) {
 	if running, _ := daemonRunning(s.root); running {
 		return
 	}
@@ -45,7 +58,7 @@ func (s *state) refreshLaunchQuota(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if a.Name == s.Selected || a.stale(time.Now()) || a.LoginHash == "" {
+		if a.Name == launched || a.stale(time.Now()) || a.LoginHash == "" {
 			s.probe(ctx, a.Name)
 		}
 	}
@@ -93,8 +106,11 @@ func (s *state) supervise() error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	if err := s.saveLaunchProfile(name); err != nil {
+		fmt.Fprintf(os.Stderr, "cx: could not save selected profile %s: %v\n", name, err)
+	}
 	if len(s.Accounts) > 1 {
-		go s.refreshLaunchQuota(ctx)
+		go s.refreshLaunchQuota(ctx, name)
 	}
 	return cmd.Wait()
 }

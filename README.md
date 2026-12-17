@@ -71,7 +71,7 @@ If sign-in is interrupted, retry with `cx login work`. Switch back with `cx use 
 | `cx accounts` | List profiles using cached readings. |
 | `cx status` | Print a compact, cached summary for a shell prompt. |
 | `cx watch` | Refresh every 15 minutes until interrupted. |
-| `cx up work` / `cx down work` | Move a profile one position in the list. |
+| `cx up work` / `cx down work` | Move a profile one position in fallback order. |
 | `cx remove work` / `cx restore work` | Hide or restore a profile while keeping its login and history on disk. |
 | `cx delete work` | Permanently delete the local profile, including its saved login files and history, even after `cx remove work`. |
 | `cx config` | Create the preferences file if needed and print its path. |
@@ -117,9 +117,11 @@ After confirmation, cx starts a new conversation with the note as its prompt. Au
 
 Every `cx` session starts with fallback enabled. Older `[fallback].enabled` and `[warmup].enabled` settings are ignored.
 
-With multiple profiles, plain `cx` opens Codex without waiting for live quota checks. If fresh cached quota shows your selected profile is exhausted, cx uses the first available distinct login in dashboard order for this session. Missing or stale readings keep your selected profile. When the daemon is offline, cx refreshes the selected profile and stale or unidentified profiles in the background.
+The dashboard and account listings show `desktop` in its own section. The numbers show fallback priority across both sections.
 
-On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profiles in dashboard order. It skips duplicate emails, failed or stale readings, and exhausted accounts. It keeps the terminal open, resumes the same thread ID on the next eligible account, then sends a new continuation message. The failed turn stays in history. Review any interrupted external actions, since a model may repeat work. A network failure or ordinary rate limit does not trigger a switch. The selected profile for future launches stays unchanged.
+With multiple profiles, plain `cx` opens Codex without waiting for live quota checks. If fresh cached quota shows your selected profile is exhausted, cx starts with the first available distinct login in priority order and saves it as selected for future launches. Missing or stale readings keep your selected profile. When the daemon is offline, cx refreshes the selected profile and stale or unidentified profiles in the background.
+
+On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profiles in priority order. It skips duplicate emails, failed or stale readings, and exhausted accounts. It keeps the terminal open, resumes the same thread ID on the next eligible account, then sends a new continuation message. The failed turn stays in history. Review any interrupted external actions, since a model may repeat work. A network failure or ordinary rate limit does not trigger a switch. A mid-session switch leaves the saved selection unchanged.
 
 This uses a local Unix socket, Codex's `--remote` interface and a hard link to the chat's JSONL file. The profiles must be on the same filesystem. The link persists, so future chat updates are visible in both profiles. Avoid opening the same chat in two sessions at once. Authentication stays separate. Profile-specific integrations can differ and running tools cannot move between servers.
 

@@ -285,7 +285,7 @@ func TestLaunchProfile(t *testing.T) {
 		t.Fatalf("uncached selected profile: got %s", got)
 	}
 	t.Setenv("CX_TEST_EMPTY", ".codex")
-	s.refreshLaunchQuota(t.Context())
+	s.refreshLaunchQuota(t.Context(), s.Selected)
 	s, err := load()
 	if err != nil {
 		t.Fatal(err)
@@ -294,11 +294,18 @@ func TestLaunchProfile(t *testing.T) {
 	if got := s.launchProfile(time.Now().Add(15 * time.Minute)); got != primary {
 		t.Fatalf("stale cache: got %s", got)
 	}
-	if got := s.launchProfile(time.Now()); got != "broken" {
+	got := s.launchProfile(time.Now())
+	if got != "broken" {
 		t.Fatalf("expected first distinct login after duplicate, got %s", got)
 	}
+	if err := s.saveLaunchProfile(got); err != nil {
+		t.Fatal(err)
+	}
 	saved, err := load()
-	if err != nil || saved.Selected != primary {
-		t.Fatalf("selection changed: %v, %v", saved, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Selected != got || saved.launchProfile(time.Now().Add(15*time.Minute)) != got {
+		t.Fatalf("expected %s to remain selected after cache expiry, saved %s", got, saved.Selected)
 	}
 }

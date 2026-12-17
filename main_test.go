@@ -362,3 +362,18 @@ func TestMain(m *testing.M) {
 		}
 	}
 }
+
+func TestAccountGroupsPreservePriority(t *testing.T) {
+	s := state{Selected: "work", Accounts: []account{{Name: "work"}, {Name: primary}, {Name: "spare"}}}
+	var out strings.Builder
+	s.writeAccounts(&out, false)
+	want := "DESKTOP\n 2  desktop [primary] · unknown\n\nOTHER ACCOUNTS\n 1  work [selected] · unknown\n 3  spare · unknown\n"
+	if out.String() != want {
+		t.Fatalf("unexpected account groups:\n%s", out.String())
+	}
+	out.Reset()
+	s.writeAccounts(&out, true)
+	if out.String() != "work · unknown\n" {
+		t.Fatalf("unexpected compact status: %q", out.String())
+	}
+}

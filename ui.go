@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -49,45 +50,62 @@ func (s *state) meter(w window, t time.Time, compact bool) string {
 }
 
 func (s *state) show(compact bool) {
+	s.writeAccounts(os.Stdout, compact)
+}
+
+func (s *state) writeAccounts(out io.Writer, compact bool) {
 	now := time.Now()
-	for i, a := range s.Accounts {
-		chosen := a.Name == s.Selected
-		if compact && !chosen {
-			continue
-		}
-		if !compact {
-			fmt.Printf("%2d  ", i+1)
-		}
-		fmt.Print(a.Name)
-		if !compact {
-			if a.Name == primary {
-				fmt.Print(" [primary]")
-			}
-			if chosen {
-				fmt.Print(" [selected]")
-			}
-			if a.Limits.Plan != "" {
-				fmt.Print(" ", clean(a.Limits.Plan))
-			}
-		}
-		if len(a.windows()) == 0 {
-			fmt.Print(" · unknown")
-		} else {
-			stale := a.stale(now)
-			if stale {
-				fmt.Print(" · stale")
-			} else if !a.available(now) {
-				fmt.Print(" · limited")
-			}
-			for _, w := range a.windows() {
-				fmt.Print(" · ", s.meter(w, now, compact || stale))
-			}
-			if !compact {
-				fmt.Print(" · checked ", time.Unix(a.Checked, 0).Format("Jan 02 15:04"))
-			}
-		}
-		fmt.Println()
+	if compact {
+		s.writeAccount(out, s.index(s.Selected), now, true)
+		return
 	}
+	fmt.Fprintln(out, "DESKTOP")
+	s.writeAccount(out, s.index(primary), now, false)
+	if len(s.Accounts) > 1 {
+		fmt.Fprintln(out, "\nOTHER ACCOUNTS")
+		for i, a := range s.Accounts {
+			if a.Name != primary {
+				s.writeAccount(out, i, now, false)
+			}
+		}
+	}
+}
+
+func (s *state) writeAccount(out io.Writer, i int, now time.Time, compact bool) {
+	a := s.Accounts[i]
+	chosen := a.Name == s.Selected
+	if !compact {
+		fmt.Fprintf(out, "%2d  ", i+1)
+	}
+	fmt.Fprint(out, a.Name)
+	if !compact {
+		if a.Name == primary {
+			fmt.Fprint(out, " [primary]")
+		}
+		if chosen {
+			fmt.Fprint(out, " [selected]")
+		}
+		if a.Limits.Plan != "" {
+			fmt.Fprint(out, " ", clean(a.Limits.Plan))
+		}
+	}
+	if len(a.windows()) == 0 {
+		fmt.Fprint(out, " · unknown")
+	} else {
+		stale := a.stale(now)
+		if stale {
+			fmt.Fprint(out, " · stale")
+		} else if !a.available(now) {
+			fmt.Fprint(out, " · limited")
+		}
+		for _, w := range a.windows() {
+			fmt.Fprint(out, " · ", s.meter(w, now, compact || stale))
+		}
+		if !compact {
+			fmt.Fprint(out, " · checked ", time.Unix(a.Checked, 0).Format("Jan 02 15:04"))
+		}
+	}
+	fmt.Fprintln(out)
 }
 
 func dashboard(ctx context.Context, in *bufio.Scanner) error {
