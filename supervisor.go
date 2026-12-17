@@ -23,10 +23,7 @@ func (s *state) launchProfile(now time.Time) string {
 		return s.Selected
 	}
 	selected := s.Accounts[i]
-	if selected.stale(now) || selected.available(now) || selected.LoginHash == "" {
-		return s.Selected
-	}
-	if len(selected.windows()) == 0 && selected.Limits.Reached == "" {
+	if selected.LoginHash == "" || !selected.exhausted(now) {
 		return s.Selected
 	}
 	for _, a := range s.Accounts {

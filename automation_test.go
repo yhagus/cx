@@ -309,3 +309,34 @@ func TestLaunchProfile(t *testing.T) {
 		t.Fatalf("expected %s to remain selected after cache expiry, saved %s", got, saved.Selected)
 	}
 }
+
+func TestLaunchProfileChecksBothQuotaWindows(t *testing.T) {
+	now := time.Unix(5000, 0)
+	for _, tc := range []struct {
+		name                  string
+		shortReset            int64
+		shortUsed, weeklyUsed float64
+	}{
+		{"weekly exhausted", 6000, 0, 100},
+		{"weekly exhausted after five-hour reset", 4999, 0, 100},
+		{"five-hour exhausted", 6000, 100, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limited := limits{
+				Primary:   &window{Minutes: 300, Reset: tc.shortReset, Used: tc.shortUsed},
+				Secondary: &window{Minutes: 10080, Reset: 9000, Used: tc.weeklyUsed},
+			}
+			s := state{Selected: "first", Accounts: []account{
+				{Name: "first", LoginHash: "a", Checked: 4900, Limits: limited},
+				{Name: "second", LoginHash: "b", Checked: 4900, Limits: limited},
+				{Name: "third", LoginHash: "c", Checked: 4900, Limits: limits{
+					Primary:   &window{Minutes: 300, Reset: 6000, Used: 50},
+					Secondary: &window{Minutes: 10080, Reset: 9000, Used: 80},
+				}},
+			}}
+			if got := s.launchProfile(now); got != "third" {
+				t.Fatalf("launched %s, want third", got)
+			}
+		})
+	}
+}

@@ -119,7 +119,7 @@ Every `cx` session starts with fallback enabled. Older `[fallback].enabled` and 
 
 The dashboard and account listings show `desktop` in its own section. The numbers show fallback priority across both sections.
 
-With multiple profiles, plain `cx` opens Codex without waiting for live quota checks. If fresh cached quota shows your selected profile is exhausted, cx starts with the first available distinct login in priority order and saves it as selected for future launches. Missing or stale readings keep your selected profile. When the daemon is offline, cx refreshes the selected profile and stale or unidentified profiles in the background.
+With multiple profiles, plain `cx` opens Codex without waiting for live quota checks. If fresh cached quota shows your selected profile is exhausted, cx starts with the first available distinct login in priority order and saves it as selected for future launches. A reset in one window does not clear an exhausted window whose reset is still ahead. Missing, failed, or 15-minute-old readings keep your selected profile. When the daemon is offline, cx refreshes the selected profile and stale or unidentified profiles in the background.
 
 On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profiles in priority order. It skips duplicate emails, failed or stale readings, and exhausted accounts. It keeps the terminal open, resumes the same thread ID on the next eligible account, then sends a new continuation message. The failed turn stays in history. Review any interrupted external actions, since a model may repeat work. A network failure or ordinary rate limit does not trigger a switch. A mid-session switch leaves the saved selection unchanged.
 

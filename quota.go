@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -43,9 +44,13 @@ func (a account) windows() []window {
 	return out
 }
 
-func (a account) stale(t time.Time) bool {
+func (a account) recent(t time.Time) bool {
 	age := t.Unix() - a.Checked
-	if a.Failed || age < 0 || age >= 900 {
+	return !a.Failed && age >= 0 && age < 900
+}
+
+func (a account) stale(t time.Time) bool {
+	if !a.recent(t) {
 		return true
 	}
 	for _, w := range a.windows() {
@@ -56,16 +61,21 @@ func (a account) stale(t time.Time) bool {
 	return false
 }
 
-func (a account) available(t time.Time) bool {
-	if a.stale(t) || len(a.windows()) == 0 || a.Limits.Reached != "" {
+func (a account) exhausted(t time.Time) bool {
+	if !a.recent(t) {
 		return false
 	}
-	for _, w := range a.windows() {
-		if w.Used >= 100 {
-			return false
+	// A reset in one window does not clear a limit in another.
+	for _, w := range slices.Backward(a.windows()) {
+		if w.Used == 100 && w.Minutes > 0 && w.Reset > t.Unix() {
+			return true
 		}
 	}
-	return true
+	return a.Limits.Reached != "" && !a.stale(t)
+}
+
+func (a account) available(t time.Time) bool {
+	return !a.exhausted(t) && len(a.windows()) > 0 && !a.stale(t)
 }
 
 type rpc struct {

@@ -117,7 +117,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 		fmt.Println("\ncx  /  accounts")
 		s.show(false)
 		selected := s.Accounts[s.index(s.Selected)]
-		if !selected.stale(time.Now()) && len(selected.windows()) > 0 && !selected.available(time.Now()) {
+		if selected.exhausted(time.Now()) {
 			if next := s.firstAvailable(time.Now()); next != "" {
 				fmt.Println("First available in your list:", next)
 			} else {
