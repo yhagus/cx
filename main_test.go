@@ -377,3 +377,25 @@ func TestAccountGroupsPreservePriority(t *testing.T) {
 		t.Fatalf("unexpected compact status: %q", out.String())
 	}
 }
+
+func TestMeterResetCountdown(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := &state{}
+	for _, tc := range []struct {
+		minutes int64
+		want    string
+	}{
+		{3065, "2d 3h 5m"},
+		{1440, "1d"},
+		{1439, "23h 59m"},
+		{60, "1h"},
+		{59, "59m"},
+		{0, "0m"},
+		{-1, "0m"},
+	} {
+		w := window{Minutes: 10080, Reset: now.Unix() + tc.minutes*60}
+		if got := s.meter(w, now, false); !strings.HasSuffix(got, "reset "+tc.want) {
+			t.Errorf("%d minutes remaining: got %q, want reset %s", tc.minutes, got, tc.want)
+		}
+	}
+}

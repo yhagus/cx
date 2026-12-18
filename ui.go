@@ -12,13 +12,20 @@ import (
 )
 
 func duration(mins int64) string {
-	if mins%1440 == 0 {
-		return fmt.Sprintf("%dd", mins/1440)
+	if mins <= 0 {
+		return "0m"
 	}
-	if mins%60 == 0 {
-		return fmt.Sprintf("%dh", mins/60)
+	var parts []string
+	if days := mins / 1440; days > 0 {
+		parts = append(parts, fmt.Sprintf("%dd", days))
 	}
-	return fmt.Sprintf("%dm", mins)
+	if hours := mins / 60 % 24; hours > 0 {
+		parts = append(parts, fmt.Sprintf("%dh", hours))
+	}
+	if minutes := mins % 60; minutes > 0 {
+		parts = append(parts, fmt.Sprintf("%dm", minutes))
+	}
+	return strings.Join(parts, " ")
 }
 
 func terminal(f *os.File) bool {
@@ -46,7 +53,8 @@ func (s *state) meter(w window, t time.Time, compact bool) string {
 	if terminal(os.Stdout) && os.Getenv("NO_COLOR") == "" {
 		detail = fmt.Sprintf("\033[%dm%s\033[0m", color, detail)
 	}
-	return fmt.Sprintf("%s · reset %s", detail, time.Unix(w.Reset, 0).Sub(t).Round(time.Minute))
+	remaining := time.Unix(w.Reset, 0).Sub(t).Round(time.Minute)
+	return fmt.Sprintf("%s · reset %s", detail, duration(int64(remaining/time.Minute)))
 }
 
 func (s *state) show(compact bool) {
