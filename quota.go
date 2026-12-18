@@ -215,7 +215,10 @@ func (s *state) checkQuotas(ctx context.Context, renew bool) []quotaResult {
 }
 
 func (s *state) refresh(ctx context.Context) error {
-	for i, result := range s.checkQuotas(ctx, false) {
+	stop := spinner("Refreshing quota")
+	results := s.checkQuotas(ctx, false)
+	stop()
+	for i, result := range results {
 		a := s.Accounts[i]
 		row, email, err := result.row, result.email, result.err
 		if ctx.Err() != nil {

@@ -18,7 +18,7 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const version = "1.2.0"
+const version = "1.3.0"
 
 const help = `cx ` + version + ` · Codex profiles
 
@@ -96,7 +96,6 @@ func run(args []string) error {
 		}
 		if terminal(os.Stdout) {
 			s.show(false)
-			fmt.Println("Refreshing quota…")
 		}
 		if err = s.refresh(context.Background()); err != nil {
 			return err

@@ -41,6 +41,7 @@ func (s *state) chooseLaunchProfile(ctx context.Context) (string, error) {
 	}
 	// Only wait for live checks when the selected profile is blocked
 	// and there is no fresh alternative.
+	defer spinner("Checking standby profiles")()
 	selected := s.Accounts[s.index(s.Selected)]
 	for _, a := range s.Accounts {
 		if a.Name == selected.Name || a.exhausted(now) || (a.LoginHash != "" && a.LoginHash == selected.LoginHash) {

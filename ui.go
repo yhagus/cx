@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,6 +32,42 @@ func duration(mins int64) string {
 func terminal(f *os.File) bool {
 	info, err := f.Stat()
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func spinner(label string) func() {
+	if !terminal(os.Stdout) || os.Getenv("TERM") == "dumb" {
+		return func() {}
+	}
+	return animate(os.Stdout, label)
+}
+
+func animate(out io.Writer, label string) func() {
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-stop:
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+		tick := time.NewTicker(90 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			for _, frame := range "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" {
+				fmt.Fprintf(out, "\r%c %s", frame, label)
+				select {
+				case <-stop:
+					fmt.Fprintf(out, "\r%*s\r", len(label)+2, "")
+					return
+				case <-tick.C:
+				}
+			}
+		}
+	}()
+	return sync.OnceFunc(func() {
+		close(stop)
+		<-done
+	})
 }
 
 func (s *state) meter(w window, t time.Time, compact bool) string {

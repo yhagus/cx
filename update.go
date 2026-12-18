@@ -91,6 +91,8 @@ func platformAsset() string {
 }
 
 func updateBinary(ctx context.Context, client *http.Client, target string, check bool) error {
+	stop := spinner("Checking for updates")
+	defer stop()
 	body, err := fetchRelease(ctx, client, latestRelease)
 	if err != nil {
 		return err
@@ -100,6 +102,7 @@ func updateBinary(ctx context.Context, client *http.Client, target string, check
 	if err = json.NewDecoder(io.LimitReader(body, 2<<20)).Decode(&r); err != nil {
 		return err
 	}
+	stop()
 	if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, "v") {
 		return errors.New("expected a stable release tag")
 	}
@@ -129,6 +132,8 @@ func updateBinary(ctx context.Context, client *http.Client, target string, check
 			return nil
 		}
 		url := "https://github.com/yhagus/cx/releases/download/" + r.Tag + "/" + name
+		finish := spinner("Installing update")
+		defer finish()
 		binary, err := fetchRelease(ctx, client, url)
 		if err != nil {
 			return err
@@ -137,6 +142,7 @@ func updateBinary(ctx context.Context, client *http.Client, target string, check
 		if err = installBinary(target, binary, a.Size, digest); err != nil {
 			return fmt.Errorf("update %s: %w", target, err)
 		}
+		finish()
 		fmt.Printf("Updated cx v%s to %s at %s.\n", version, r.Tag, target)
 		return nil
 	}

@@ -152,6 +152,12 @@ func daemon(args []string) error {
 			return cleanupErr
 		}
 	}
+	label := "Stopping cx daemon"
+	if start {
+		label = "Starting cx daemon"
+	}
+	stop := spinner(label)
+	defer stop()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
 		running, err = daemonRunning(root)
@@ -159,6 +165,7 @@ func daemon(args []string) error {
 			return err
 		}
 		if running == start {
+			stop()
 			if running {
 				fmt.Println("cx daemon started · start at login enabled")
 			} else {
