@@ -102,6 +102,16 @@ func (c *session) observeResponse(data []byte) bool {
 			}
 		}
 	}
+	if m.Method == "thread/settings/updated" {
+		var update struct {
+			ThreadID       string
+			ThreadSettings struct{ Effort string }
+		}
+		if json.Unmarshal(m.Params, &update) == nil && update.ThreadID != "" && update.ThreadID == c.thread.ID && update.ThreadSettings.Effort != "" {
+			c.settings.ReasoningEffort = update.ThreadSettings.Effort
+		}
+		return false
+	}
 	if m.Method != "turn/completed" {
 		return false
 	}
@@ -185,6 +195,9 @@ func (c *session) resume(ctx context.Context, b *backend) (threadInfo, error) {
 		return threadInfo{}, errors.New("unsupported sandbox")
 	}
 	params := map[string]any{"threadId": c.thread.ID, "cwd": c.settings.Cwd, "model": c.settings.Model, "approvalPolicy": c.settings.ApprovalPolicy, "approvalsReviewer": c.settings.ApprovalsReviewer, "sandbox": sandbox}
+	if c.settings.ReasoningEffort != "" {
+		params["config"] = map[string]string{"model_reasoning_effort": c.settings.ReasoningEffort}
+	}
 	result, err := b.request(ctx, packet("cx-resume", "thread/resume", params))
 	if err != nil {
 		return threadInfo{}, err
@@ -230,6 +243,11 @@ func (c *session) fallback(ctx context.Context, s *state, active string) (*backe
 		undo, err := c.thread.link(s.profile(active), s.profile(a.Name))
 		if err != nil {
 			s.report(a.Name, "cannot link session file")
+			continue
+		}
+		if err := s.shareSettings(a.Name); err != nil {
+			undo()
+			s.report(a.Name, fmt.Sprintf("share settings: %v", err))
 			continue
 		}
 		b, err := s.startServer(ctx, a.Name)

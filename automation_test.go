@@ -24,6 +24,7 @@ func sessionPath(home string) string {
 func fakeServer() {
 	home := os.Getenv("CODEX_HOME")
 	name := filepath.Base(home)
+	startupConfig, _ := os.ReadFile(filepath.Join(home, "config.toml"))
 	path := sessionPath(home)
 	var out sync.Mutex
 	reply := func(format string, args ...any) {
@@ -92,6 +93,8 @@ func fakeServer() {
 					os.Exit(2)
 				}
 			} else {
+				_ = os.WriteFile(filepath.Join(home, "startup.toml"), startupConfig, 0600)
+				_ = os.WriteFile(filepath.Join(home, "resume.json"), req.Params, 0600)
 				data, _ := os.ReadFile(path)
 				if name == "broken" || string(data) != "test history" || !strings.Contains(string(req.Params), testThread) {
 					reply(`{"id":%s,"error":{"code":-1}}`, req.ID)
@@ -104,8 +107,10 @@ func fakeServer() {
 			if strings.Contains(string(req.Params), `"helper"`) {
 				reply(`{"method":"turn/completed","params":{"threadId":"helper","turn":{"status":"completed"}}}`)
 			} else if name == ".codex" {
+				reply(`{"method":"thread/settings/updated","params":{"threadId":%q,"threadSettings":{"effort":"high"}}}`, testThread)
 				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`, testThread)
 			} else if strings.Contains(string(req.Params), testThread) && strings.Contains(string(req.Params), "Continue the interrupted task") {
+				_ = os.WriteFile(filepath.Join(home, "continue.json"), req.Params, 0600)
 				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"completed"}}}`, testThread)
 			}
 			continue
@@ -224,6 +229,10 @@ func (f fakeTerminal) WriteJSON(v any) error              { b, _ := json.Marshal
 
 func TestContinuousFallback(t *testing.T) {
 	s := automationHome(t)
+	const config = "[mcp_servers.example]\ncommand = 'example'\n"
+	if err := write(filepath.Join(s.profile(primary), "config.toml"), []byte(config)); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	f := fakeTerminal{ctx, make(chan []byte, 8), make(chan []byte, 30)}
@@ -256,6 +265,15 @@ func TestContinuousFallback(t *testing.T) {
 			}
 			if active.Load() != "spare" {
 				t.Fatal("wrong standby")
+			}
+			if data, err := os.ReadFile(filepath.Join(s.profile("spare"), "startup.toml")); err != nil || string(data) != config {
+				t.Error("standby started without desktop MCP settings")
+			}
+			for file, want := range map[string]string{"resume.json": `"config":{"model_reasoning_effort":"high"}`, "continue.json": `"effort":"high"`} {
+				data, err := os.ReadFile(filepath.Join(s.profile("spare"), file))
+				if err != nil || !strings.Contains(string(data), want) {
+					t.Errorf("%s missing high effort: %v", file, err)
+				}
 			}
 			if _, err := os.Stat(sessionPath(s.profile("broken"))); !os.IsNotExist(err) {
 				t.Fatal("failed resume left history behind")
@@ -419,5 +437,15 @@ func TestRefreshOverlapsQuotaReads(t *testing.T) {
 		if a.Failed || a.Checked == 0 {
 			t.Errorf("missing quota for %s", a.Name)
 		}
+	}
+}
+
+func TestFallbackEffortFollowsActiveThread(t *testing.T) {
+	s := newSession()
+	s.thread.ID = testThread
+	s.observeRequest(packet("turn", "turn/start", map[string]string{"threadId": testThread, "effort": "xhigh"}))
+	s.observeResponse([]byte(`{"method":"thread/settings/updated","params":{"threadId":"helper","threadSettings":{"effort":"medium"}}}`))
+	if s.settings.ReasoningEffort != "xhigh" {
+		t.Fatal("helper changed the active thread's effort")
 	}
 }

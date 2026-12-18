@@ -79,3 +79,35 @@ func TestHistoryAcrossProfiles(t *testing.T) {
 		t.Fatalf("adopting twice: %v", err)
 	}
 }
+
+func TestResumeOnlyFromCurrentDirectory(t *testing.T) {
+	home := t.TempDir()
+	setHome(t, home)
+	a, b := filepath.Join(home, "A"), filepath.Join(home, "B")
+	for _, dir := range []string{a, b} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(a)
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "00000000-0000-4000-8000-000000000005"
+	writeRollout(t, s.profile(primary), id, a, `"cli"`)
+	if len(s.history()) != 1 {
+		t.Fatal("missing conversation in A")
+	}
+	t.Chdir(b)
+	s, err = load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.history()) != 0 {
+		t.Fatal("conversation from A listed in B")
+	}
+	if err := s.resume([]string{id}, nil); err == nil || !strings.Contains(err.Error(), "from this directory") {
+		t.Fatalf("unexpected resume result: %v", err)
+	}
+}

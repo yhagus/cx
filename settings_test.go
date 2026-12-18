@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -95,69 +95,76 @@ command = "x"
 	if got["model"] != "a" || got["approval_policy"] != "on-request" || got["model_context_window"] != int64(200000) {
 		t.Errorf("root keys not copied:\n%s", text)
 	}
-	if got["model_verbosity"] != "low" {
-		t.Errorf("model_verbosity = %v, want %q kept:\n%s", got["model_verbosity"], "low", text)
+	if text != desktop || got["hooks"] == nil || got["mcp_servers"] == nil {
+		t.Fatal("profile did not receive the complete desktop config")
 	}
-	if first := strings.Index(text, "["); strings.Index(text, `model = "a"`) > first || strings.Index(text, "approval_policy") > first {
-		t.Errorf("root keys placed after a table:\n%s", text)
-	}
-	mcp, _ := got["mcp_servers"].(map[string]any)
-	if !strings.Contains(text, "# my comment") || mcp["x"] == nil {
-		t.Errorf("lost profile settings:\n%s", text)
-	}
-	if mcp["y"] != nil || got["hooks"] != nil {
-		t.Errorf("copied per-profile tables:\n%s", text)
-	}
-	tui := got["tui"].(map[string]any)
-	if tui["status_line_use_colors"] != true || len(tui["status_line"].([]any)) != 2 || tui["screen_reader_detection_done"] != false || tui["model_availability_nux"] != nil {
-		t.Errorf("unexpected tui %+v:\n%s", tui, text)
-	}
-
 	info, _ := os.Stat(path)
-	if _, again := shareAndRead(t, s, path); again != text {
-		t.Errorf("second run changed the file:\n%s", again)
-	}
+	shareAndRead(t, s, path)
 	if again, _ := os.Stat(path); !again.ModTime().Equal(info.ModTime()) {
 		t.Error("rewrote an up-to-date profile")
+	}
+	next := "[agents.reviewer]\nconfig_file = 'agents/reviewer.toml'\n"
+	if err := write(filepath.Join(s.profile(primary), "config.toml"), []byte(next)); err != nil {
+		t.Fatal(err)
+	}
+	if _, text := shareAndRead(t, s, path); text != next {
+		t.Fatal("removed settings persisted")
+	}
+	if backup, err := os.ReadFile(path + ".before-cx"); err != nil || string(backup) != profile {
+		t.Fatal("original profile config not preserved")
 	}
 }
 
 func TestShareSettingsNewConfig(t *testing.T) {
-	desktop := `approval_policy = "never"
-approvals_reviewer = "auto"
-
-[tui]
-status_line = ["model"]
-`
+	desktop := "model_reasoning_effort = 'high'\n[projects.'/a']\ntrust_level = 'trusted'\n"
 	s, path := withProfiles(t, desktop, "")
-	got, text := shareAndRead(t, s, path)
-	if got["approval_policy"] != "never" || got["approvals_reviewer"] != "auto" {
-		t.Errorf("approval settings not copied:\n%s", text)
+	auth := filepath.Join(s.profile("work"), "auth.json")
+	if err := write(auth, []byte("work")); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.HasPrefix(text, "approval_policy = ") || !strings.Contains(text, "\n[tui]\nstatus_line = ") {
-		t.Errorf("unexpected new config:\n%s", text)
+	if err := write(filepath.Join(s.profile(primary), "auth.json"), []byte("desktop")); err != nil {
+		t.Fatal(err)
+	}
+	if _, text := shareAndRead(t, s, path); text != desktop {
+		t.Fatal("missing desktop settings")
+	}
+	if data, err := os.ReadFile(auth); err != nil || string(data) != "work" {
+		t.Fatal("changed profile login")
+	}
+	if _, err := os.Stat(path + ".before-cx"); !os.IsNotExist(err) {
+		t.Fatal("unexpected backup")
 	}
 }
 
-func TestShareSettingsProjectTrust(t *testing.T) {
-	desktop := `[projects."/Users/x/my proj"]
-trust_level = "trusted"
-
-[projects."/a"]
-trust_level = "trusted"
-`
-	profile := `[projects."/a"] # added by codex
-trust_level = "untrusted"
-`
-	s, path := withProfiles(t, desktop, profile)
-	got, text := shareAndRead(t, s, path)
-	projects := got["projects"].(map[string]any)
-	for _, p := range []string{"/Users/x/my proj", "/a"} {
-		if trust := projects[p].(map[string]any)["trust_level"]; trust != "trusted" {
-			t.Errorf("%s trust_level = %v, want %q:\n%s", p, trust, "trusted", text)
+func TestShareSettingsExistingProfile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks may require extra privileges")
+	}
+	s, path := withProfiles(t, "", "")
+	if err := write(filepath.Join(s.profile("work"), "agents", "local.toml"), []byte("local")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agents/reviewer.toml", "skills/example/SKILL.md", "rules/default.rules", "hooks.json"} {
+		if err := write(filepath.Join(s.profile(primary), name), []byte("shared")); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if n := strings.Count(text, `[projects."/a"]`); n != 1 {
-		t.Errorf("project table appears %d times, want 1:\n%s", n, text)
+	for range 2 {
+		shareAndRead(t, s, path)
+	}
+	for _, name := range []string{"agents/reviewer.toml", "skills/example/SKILL.md", "rules/default.rules", "hooks.json"} {
+		if data, err := os.ReadFile(filepath.Join(s.profile("work"), name)); err != nil || string(data) != "shared" {
+			t.Errorf("missing %s", name)
+		}
+	}
+}
+
+func TestInvalidDesktopConfigPreservesProfile(t *testing.T) {
+	s, path := withProfiles(t, "invalid = [", "model = 'work'")
+	if err := s.shareSettings("work"); err == nil {
+		t.Fatal("accepted invalid config")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "model = 'work'" {
+		t.Fatal("lost profile config")
 	}
 }

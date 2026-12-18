@@ -87,11 +87,13 @@ Opening the dashboard refreshes quota unless the [background daemon](#background
 
 Each new profile has its own Codex home under `~/.cx/profiles/`. Codex manages sign-in and token renewal. A profile name is just a label. To check which account you signed in to, set `show_email = true` under `[dashboard]` and refresh. Keep it off in shared terminals and logs.
 
-Profiles work in the same project directory. New profiles link to existing desktop `AGENTS.md`, `skills`, and `agents` entries. Edits to linked files also affect the desktop profile. If Windows blocks a symlink, cx warns and skips it. Each time cx starts Codex with another profile, it copies the model, reasoning, approval, sandbox and project trust settings, plus the `[tui]` display settings, from `~/.codex/config.toml` into that profile's `config.toml`. Set them in the desktop config; cx overwrites those keys in other profiles. MCP servers, plugins, hooks and model providers stay separate for each profile. If the other account's plan can't use the desktop model, Codex fails in that profile.
+Profiles use the same project directory. Before launching a secondary profile or switching to it during fallback, cx copies the entire desktop `~/.codex/config.toml` into the profile. This includes MCP server definitions, agent settings, hooks, plugins, model providers and **any secrets written directly in the file**. Keep tokens in environment variables when possible. The first time cx replaces a different config, it keeps the original as `config.toml.before-cx` in that profile. Make lasting changes in the desktop config.
+
+cx links desktop instructions (`AGENTS.md` and `AGENTS.override.md`), skills, agents, rules, prompts and `hooks.json` into new and existing profiles. Edits to links affect the desktop files. Existing local entries take precedence. Windows may require permission to create symlinks. Codex sign-ins, connector grants and runtime databases remain separate. Some tools may require another sign-in or installation.
 
 ## Continue work
 
-Run `cx resume` from a project directory to list every thread started there, from all registered profiles, newest first. Pick one and cx applies the same quota checks as a new session, even if another profile started the thread. Pass a thread ID to skip the list: `cx resume THREAD_ID`.
+Run `cx resume` from a project directory to list every thread started there, from all registered profiles, newest first. Pick one and cx applies the same quota checks as a new session, even if another profile started the thread. Use `cx resume THREAD_ID` to skip the list. Both forms match the exact directory, excluding parent, child and sibling folders.
 
 Resuming another profile's thread hard-links its session file into the selected profile, as [fallback](#automatic-fallback-experimental) does, so both profiles see future updates. Profiles must be on the same filesystem. Avoid opening the same thread in two sessions at once. Codex's own `/resume` inside a session still lists only threads its profile already knows.
 

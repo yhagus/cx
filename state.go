@@ -204,21 +204,7 @@ func edit(op, name string) error {
 				}
 				return fmt.Errorf("create new profile: %w", err)
 			}
-			for _, item := range []string{"AGENTS.md", "skills", "agents"} {
-				src := filepath.Join(s.profile(primary), item)
-				if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
-					continue
-				} else if err != nil {
-					return err
-				}
-				if err := os.Symlink(src, filepath.Join(dir, item)); err != nil {
-					if runtime.GOOS == "windows" {
-						fmt.Fprintf(os.Stderr, "cx: could not link %s: %v\n", item, err)
-						continue
-					}
-					return err
-				}
-			}
+			s.shareSettingsOrWarn(name)
 			s.Accounts = append(s.Accounts, account{Name: name})
 			return nil
 		}
