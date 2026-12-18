@@ -59,6 +59,24 @@ func fakeServer() {
 			}
 			result = map[string]any{"account": map[string]string{"email": email, "type": "chatgpt"}}
 		case "account/rateLimits/read":
+			if marker := os.Getenv("CX_TEST_QUOTA_MARKER"); marker != "" {
+				if name == ".codex" {
+					deadline := time.Now().Add(2 * time.Second)
+					for {
+						if _, err := os.Stat(marker); err == nil {
+							break
+						}
+						if time.Now().After(deadline) {
+							os.Exit(6)
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+				} else if name == "duplicate" {
+					if err := os.WriteFile(marker, nil, 0600); err != nil {
+						os.Exit(7)
+					}
+				}
+			}
 			var used float64
 			if name == os.Getenv("CX_TEST_EMPTY") {
 				used = 100
@@ -384,5 +402,22 @@ func TestLaunchWithExpiredWeeklyReading(t *testing.T) {
 	s.Accounts[s.index("spare")].Limits.Secondary.Used = 30
 	if got, err := s.chooseLaunchProfile(t.Context()); err != nil || got != "spare" {
 		t.Fatalf("expected live check of spare, got %q, %v", got, err)
+	}
+}
+
+func TestRefreshOverlapsQuotaReads(t *testing.T) {
+	s := automationHome(t)
+	t.Setenv("CX_TEST_QUOTA_MARKER", filepath.Join(s.root, "started"))
+	if err := s.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range current.Accounts {
+		if a.Failed || a.Checked == 0 {
+			t.Errorf("missing quota for %s", a.Name)
+		}
 	}
 }

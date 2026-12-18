@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -184,9 +185,39 @@ func (s *state) checkQuota(ctx context.Context, name string, renew bool) (accoun
 	return row, email, err
 }
 
+type quotaResult struct {
+	row   account
+	email string
+	err   error
+}
+
+func (s *state) checkQuotas(ctx context.Context, renew bool) []quotaResult {
+	results := make([]quotaResult, len(s.Accounts))
+	// Each check starts a Codex app-server. Limit concurrent processes.
+	slots := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, a := range s.Accounts {
+		if ctx.Err() != nil {
+			break
+		}
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return
+			}
+			r := &results[i]
+			r.row, r.email, r.err = s.checkQuota(ctx, a.Name, renew)
+		})
+	}
+	wg.Wait()
+	return results
+}
+
 func (s *state) refresh(ctx context.Context) error {
-	for _, a := range s.Accounts {
-		row, email, err := s.probe(ctx, a.Name)
+	for i, result := range s.checkQuotas(ctx, false) {
+		a := s.Accounts[i]
+		row, email, err := result.row, result.email, result.err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

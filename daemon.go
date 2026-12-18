@@ -231,11 +231,12 @@ func (s *state) maintain(ctx context.Context) {
 		email string
 	}
 	var standby []candidate
-	for _, a := range s.Accounts {
+	for i, result := range s.checkQuotas(ctx, true) {
 		if ctx.Err() != nil {
 			return
 		}
-		row, email, err := s.checkQuota(ctx, a.Name, true)
+		a := s.Accounts[i]
+		row, email, err := result.row, result.email, result.err
 		if err != nil {
 			if ctx.Err() == nil {
 				s.report(a.Name, "background account or quota check failed: "+err.Error())
