@@ -168,3 +168,28 @@ func TestInvalidDesktopConfigPreservesProfile(t *testing.T) {
 		t.Fatal("lost profile config")
 	}
 }
+
+func TestShareSettingsKeepsProfileHookTrust(t *testing.T) {
+	desktop := "model = 'new'\n[hooks.state.'desktop']\ntrusted_hash = 'shared'\n"
+	s, path := withProfiles(t, desktop, "")
+	shareAndRead(t, s, path)
+	key := filepath.Join(s.profile("work"), "hooks.json") + ":pre_tool_use:0:0"
+	approved := "model = 'old'\n[" + toml.Key{"hooks", "state", key}.String() + "]\ntrusted_hash = 'approved'\ntrusted_content_hash = 'content'\n"
+	if err := write(path, []byte(approved)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got, raw := shareAndRead(t, s, path)
+		states := got["hooks"].(map[string]any)["state"].(map[string]any)
+		local, _ := states[key].(map[string]any)
+		if local["trusted_hash"] != "approved" || local["trusted_content_hash"] != "content" {
+			t.Fatalf("lost profile hook approval:\n%s", raw)
+		}
+		if got["model"] != "new" || states["desktop"] == nil {
+			t.Fatalf("lost desktop settings:\n%s", raw)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(s.profile(primary), "config.toml")); err != nil || string(data) != desktop {
+		t.Fatal("changed desktop config")
+	}
+}

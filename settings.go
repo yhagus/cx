@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -45,6 +48,10 @@ func (s *state) shareSettings(name string) error {
 		return errors.New("invalid desktop config.toml")
 	}
 	if err == nil {
+		data, err = keepProfileHookState(data, current, profile, config)
+		if err != nil || bytes.Equal(current, data) {
+			return err
+		}
 		info, err := os.Lstat(path)
 		if err != nil {
 			return err
@@ -58,6 +65,40 @@ func (s *state) shareSettings(name string) error {
 		}
 	}
 	return write(path, data)
+}
+
+// Codex keys approvals by the path it opened, even for symlinked hooks.
+// Keep only this profile's entries, without translating or granting trust.
+func keepProfileHookState(data, current []byte, profile string, desktop map[string]any) ([]byte, error) {
+	var local struct {
+		Hooks struct {
+			State map[string]map[string]any
+		}
+	}
+	if _, err := toml.Decode(string(current), &local); err != nil {
+		// As before, replace an invalid profile config after backing it up.
+		return data, nil
+	}
+	hooks, _ := desktop["hooks"].(map[string]any)
+	shared, _ := hooks["state"].(map[string]any)
+	prefix := filepath.Join(profile, "hooks.json") + ":"
+	out := bytes.NewBuffer(data)
+	for _, key := range slices.Sorted(maps.Keys(local.Hooks.State)) {
+		if !strings.HasPrefix(key, prefix) || shared[key] != nil {
+			continue
+		}
+		fmt.Fprintf(out, "\n[%s]\n", toml.Key{"hooks", "state", key}.String())
+		if err := toml.NewEncoder(out).Encode(local.Hooks.State[key]); err != nil {
+			return nil, fmt.Errorf("encode profile hook state: %w", err)
+		}
+	}
+	if out.Len() != len(data) {
+		var check map[string]any
+		if _, err := toml.Decode(out.String(), &check); err != nil {
+			return nil, errors.New("cannot merge profile hook state into desktop config")
+		}
+	}
+	return out.Bytes(), nil
 }
 
 func (s *state) shareSettingsOrWarn(name string) {
