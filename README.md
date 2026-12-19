@@ -12,6 +12,14 @@ If you hit a usage limit, `cx` can continue on another registered profile. **Fal
 
 Run `cx start` separately if you want [background warm-up](#background-daemon). It sends real requests and consumes quota. Fallback works without the daemon.
 
+## Project MCP servers
+
+Run `cx`, `cx resume` or `cx handoff` to load `mcpServers` from `.mcp.json` in the current directory and its ancestors through the nearest Git root. The closest approved definition wins. Outside Git, discovery continues to the filesystem root.
+
+Review the commands and endpoints before answering `y`. cx remembers each approved path and file digest under `~/.cx/mcp-trust/`. Changed files require fresh approval. Declining or launching without a terminal skips unapproved files. Restart chat to pick up edits. Fallback reuses the session configuration. Login, quota checks and warm-up skip discovery.
+
+Supported transports are stdio (`command`, `args`, `env`, optional `cwd`) and streamable HTTP (static `url` without credentials or query, optional `headers`). Use `${VAR}` or `${VAR:-default}` for environment values. Keep secrets out of URLs. Set `disabled: true` to skip an entry. Files are limited to 1 MiB.
+
 ## Install
 
 Install the official Codex CLI separately and make sure `codex` is on your `PATH`. Choose one installation method below, then run `cx doctor` to check the executable and selected profile.

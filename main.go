@@ -18,7 +18,7 @@ import (
 //go:embed THIRD_PARTY_LICENSE
 var thirdPartyLicense string
 
-const version = "1.4.1"
+const version = "1.5.0"
 
 const help = `cx ` + version + ` · Codex profiles
 
@@ -55,6 +55,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) == 4 && args[0] == "_mcp" {
+		return runMCP(args[1], args[2], args[3])
+	}
 	if len(args) == 1 && args[0] == "--licenses" {
 		_, err := fmt.Print(thirdPartyLicense)
 		return err
@@ -180,10 +183,13 @@ func (s *state) launch(name string, args ...string) error {
 		return err
 	}
 	s.shareSettingsOrWarn(name)
-	return launch(path, args, s.environment(name))
+	return launch(path, append(s.mcp.args, args...), append(s.environment(name), s.mcp.env...))
 }
 
 func (s *state) launchChat(name string, args ...string) error {
+	if err := s.loadMCP(approveMCP); err != nil {
+		return err
+	}
 	if err := s.saveLaunchProfile(name); err != nil {
 		return err
 	}

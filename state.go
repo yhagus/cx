@@ -47,6 +47,7 @@ type state struct {
 	Accounts []account
 	root     string
 	project  string
+	mcp      mcpConfig
 	prefs    settings
 }
 

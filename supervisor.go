@@ -90,6 +90,9 @@ func (s *state) supervise() error {
 	if err != nil {
 		return err
 	}
+	if err := s.loadMCP(approveMCP); err != nil {
+		return err
+	}
 	active.Store(name)
 	dir, err := os.MkdirTemp("", "cx-*")
 	if err != nil {
@@ -142,11 +145,16 @@ type backend struct {
 	stop   context.CancelFunc
 }
 
+func (s *state) chatServer(ctx context.Context, name string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "codex", append([]string{"app-server"}, s.mcp.args...)...)
+	cmd.Env = append(s.environment(name), s.mcp.env...)
+	cmd.Dir = s.project
+	return cmd
+}
+
 func (s *state) startServer(parent context.Context, name string) (*backend, error) {
 	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, "codex", "app-server")
-	cmd.Env = s.environment(name)
-	cmd.Dir = s.project
+	cmd := s.chatServer(ctx, name)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
