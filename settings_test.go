@@ -193,3 +193,30 @@ func TestShareSettingsKeepsProfileHookTrust(t *testing.T) {
 		t.Fatal("changed desktop config")
 	}
 }
+
+func TestLaunchKeepsProfileReasoningEffort(t *testing.T) {
+	desktop := "model = 'a'\nmodel_reasoning_effort = 'medium'\n[tui]\ncolor = true\n"
+	s, path := withProfiles(t, desktop, "")
+	shareAndRead(t, s, path)
+	if err := write(path, []byte("model = 'a'\nmodel_reasoning_effort = 'xhigh'\n")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got, _ := shareAndRead(t, s, path)
+		if got["model_reasoning_effort"] != "xhigh" || got["tui"] == nil {
+			t.Fatalf("launch lost profile effort or shared settings: %v", got)
+		}
+	}
+}
+
+func TestInheritedEffortFollowsDesktop(t *testing.T) {
+	s, path := withProfiles(t, "model_reasoning_effort = 'medium'", "")
+	shareAndRead(t, s, path)
+	if err := write(filepath.Join(s.profile(primary), "config.toml"), []byte("model_reasoning_effort = 'high'")); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := shareAndRead(t, s, path)
+	if got["model_reasoning_effort"] != "high" {
+		t.Fatal(got)
+	}
+}

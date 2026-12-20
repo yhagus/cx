@@ -37,9 +37,6 @@ func (s *state) shareSettings(name string) error {
 	}
 	path := filepath.Join(profile, "config.toml")
 	current, err := os.ReadFile(path)
-	if err == nil && bytes.Equal(current, data) {
-		return nil
-	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -47,11 +44,22 @@ func (s *state) shareSettings(name string) error {
 	if _, err := toml.Decode(string(data), &config); err != nil {
 		return errors.New("invalid desktop config.toml")
 	}
-	if err == nil {
-		data, err = keepProfileHookState(data, current, profile, config)
-		if err != nil || bytes.Equal(current, data) {
+	exists := err == nil
+	// Distinguish an inherited setting from a choice saved by Codex.
+	marker := filepath.Join(profile, ".cx-desktop-effort")
+	last, readErr := os.ReadFile(marker)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return readErr
+	}
+	inherited, _ := config["model_reasoning_effort"].(string)
+	if exists && !bytes.Equal(current, data) {
+		data, err = keepProfileSettings(data, current, profile, config, string(last))
+		if err != nil {
 			return err
 		}
+	}
+	changed := !exists || !bytes.Equal(current, data)
+	if exists && changed {
 		info, err := os.Lstat(path)
 		if err != nil {
 			return err
@@ -64,14 +72,22 @@ func (s *state) shareSettings(name string) error {
 			return fmt.Errorf("back up profile config: %w", err)
 		}
 	}
-	return write(path, data)
+	if changed {
+		if err := write(path, data); err != nil {
+			return err
+		}
+	}
+	if inherited != string(last) {
+		return write(marker, []byte(inherited))
+	}
+	return nil
 }
 
-// Codex keys approvals by the path it opened, even for symlinked hooks.
-// Keep only this profile's entries, without translating or granting trust.
-func keepProfileHookState(data, current []byte, profile string, desktop map[string]any) ([]byte, error) {
+func keepProfileSettings(data, current []byte, profile string, desktop map[string]any, lastEffort string) ([]byte, error) {
 	var local struct {
-		Hooks struct {
+		Model  string
+		Effort string `toml:"model_reasoning_effort"`
+		Hooks  struct {
 			State map[string]map[string]any
 		}
 	}
@@ -79,6 +95,18 @@ func keepProfileHookState(data, current []byte, profile string, desktop map[stri
 		// As before, replace an invalid profile config after backing it up.
 		return data, nil
 	}
+	model, _ := desktop["model"].(string)
+	if local.Model == model && local.Effort != "" && local.Effort != lastEffort && local.Effort != desktop["model_reasoning_effort"] {
+		desktop["model_reasoning_effort"] = local.Effort
+		var buf bytes.Buffer
+		if err := toml.NewEncoder(&buf).Encode(desktop); err != nil {
+			return nil, fmt.Errorf("encode profile reasoning effort: %w", err)
+		}
+		data = buf.Bytes()
+	}
+
+	// Codex keys approvals by the path it opened, even for symlinked hooks.
+	// Keep only this profile's entries, without translating or granting trust.
 	hooks, _ := desktop["hooks"].(map[string]any)
 	shared, _ := hooks["state"].(map[string]any)
 	prefix := filepath.Join(profile, "hooks.json") + ":"
