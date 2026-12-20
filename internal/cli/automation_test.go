@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 const testThread = "01a2777e-7d55-7832-9daa-2bedd5f7297c"
@@ -230,7 +232,7 @@ func (f fakeTerminal) WriteJSON(v any) error              { b, _ := json.Marshal
 func TestContinuousFallback(t *testing.T) {
 	s := automationHome(t)
 	const config = "[mcp_servers.example]\ncommand = 'example'\n"
-	if err := write(filepath.Join(s.profile(primary), "config.toml"), []byte(config)); err != nil {
+	if err := privatefile.Write(filepath.Join(s.profile(primary), "config.toml"), []byte(config)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -12,6 +12,10 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/yhagus/cx/internal/mcp"
+	"github.com/yhagus/cx/internal/platform"
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 const primary = "desktop"
@@ -47,7 +51,7 @@ type state struct {
 	Accounts []account
 	root     string
 	project  string
-	mcp      mcpConfig
+	mcp      mcp.Config
 	prefs    settings
 }
 
@@ -107,27 +111,6 @@ func load() (*state, error) {
 	return s, nil
 }
 
-func write(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".writing-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
-}
-
 func change(fn func(*state) error) error {
 	root, err := base()
 	if err != nil {
@@ -141,7 +124,7 @@ func change(fn func(*state) error) error {
 		return err
 	}
 	defer f.Close()
-	if err = lock(f); err != nil {
+	if err = platform.Lock(f); err != nil {
 		return err
 	}
 	s, err := load()
@@ -155,7 +138,7 @@ func change(fn func(*state) error) error {
 	if err != nil {
 		return err
 	}
-	return write(filepath.Join(root, "accounts.json"), b)
+	return privatefile.Write(filepath.Join(root, "accounts.json"), b)
 }
 
 func (s *state) profile(name string) string {

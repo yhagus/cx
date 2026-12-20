@@ -1,7 +1,6 @@
-package main
+package mcp
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -16,10 +15,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
-type mcpConfig struct{ args, env []string }
-type mcpServer struct {
+// Config holds the arguments and environment additions for a Codex launch.
+type Config struct{ Args, Env []string }
+
+type server struct {
 	Type, Command, Cwd, URL string
 	Args                    []string
 	Env, Headers            map[string]string
@@ -28,9 +31,9 @@ type mcpServer struct {
 }
 
 var serverName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
-var mcpVariable = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z_0-9]*)(?::-([^}]*))?\}`)
+var variable = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z_0-9]*)(?::-([^}]*))?\}`)
 
-func readMCP(path string) (map[string]mcpServer, string, error) {
+func read(path string) (map[string]server, string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, "", err
@@ -49,7 +52,7 @@ func readMCP(path string) (map[string]mcpServer, string, error) {
 		return nil, "", err
 	}
 	var doc struct {
-		Servers map[string]mcpServer `json:"mcpServers"`
+		Servers map[string]server `json:"mcpServers"`
 	}
 	if len(data) > limit || json.Unmarshal(data, &doc) != nil || doc.Servers == nil {
 		return nil, "", fmt.Errorf("invalid or oversized .mcp.json at %q", path)
@@ -62,32 +65,24 @@ func readMCP(path string) (map[string]mcpServer, string, error) {
 	return doc.Servers, fmt.Sprintf("%x", sha256.Sum256(append([]byte(path+"\x00"), data...))), nil
 }
 
-func approveMCP(path string, names []string) bool {
-	if !terminal(os.Stdin) {
-		fmt.Fprintf(os.Stderr, "cx: skipping unapproved %q\n", path)
-		return false
-	}
-	fmt.Fprintf(os.Stderr, "cx: %q can run commands or contact servers (%s). Reviewed and trust this file? [y/N] ", path, strings.Join(names, ", "))
-	in := bufio.NewScanner(os.Stdin)
-	return in.Scan() && strings.EqualFold(strings.TrimSpace(in.Text()), "y")
-}
-
-func (s *state) loadMCP(approve func(string, []string) bool) error {
-	s.mcp = mcpConfig{}
+// Load merges approved project files from the working directory up to the repository root.
+// The nearest definition wins, including when it disables a server.
+func Load(root, project string, approve func(string, []string) bool) (Config, error) {
+	var config Config
 	seen := map[string]bool{}
-	for dir := s.project; ; dir = filepath.Dir(dir) {
+	for dir := project; ; dir = filepath.Dir(dir) {
 		path := filepath.Join(dir, ".mcp.json")
-		if err := s.mergeMCP(path, seen, approve); err != nil {
-			return err
+		if err := config.merge(root, path, seen, approve); err != nil {
+			return Config{}, err
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); !errors.Is(err, os.ErrNotExist) || filepath.Dir(dir) == dir {
-			return nil
+			return config, nil
 		}
 	}
 }
 
-func (s *state) mergeMCP(path string, seen map[string]bool, approve func(string, []string) bool) error {
-	servers, key, err := readMCP(path)
+func (m *Config) merge(root, path string, seen map[string]bool, approve func(string, []string) bool) error {
+	servers, key, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -95,7 +90,7 @@ func (s *state) mergeMCP(path string, seen map[string]bool, approve func(string,
 		return err
 	}
 	names := slices.Sorted(maps.Keys(servers))
-	marker := filepath.Join(s.root, "mcp-trust", key)
+	marker := filepath.Join(root, "mcp-trust", key)
 	if _, err := os.Stat(marker); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -103,7 +98,7 @@ func (s *state) mergeMCP(path string, seen map[string]bool, approve func(string,
 		if !approve(path, names) {
 			return nil
 		}
-		if err := write(marker, nil); err != nil {
+		if err := privatefile.Write(marker, nil); err != nil {
 			return err
 		}
 	}
@@ -116,17 +111,17 @@ func (s *state) mergeMCP(path string, seen map[string]bool, approve func(string,
 		if spec.Disabled || spec.Enabled != nil && !*spec.Enabled {
 			continue
 		}
-		if err := s.mcp.add(path, key, name, spec); err != nil {
+		if err := m.add(path, key, name, spec); err != nil {
 			return fmt.Errorf("MCP %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
-func expandMCP(value string) (string, error) {
+func expand(value string) (string, error) {
 	var err error
-	result := mcpVariable.ReplaceAllStringFunc(value, func(match string) string {
-		parts := mcpVariable.FindStringSubmatch(match)
+	result := variable.ReplaceAllStringFunc(value, func(match string) string {
+		parts := variable.FindStringSubmatch(match)
 		if v, ok := os.LookupEnv(parts[1]); ok {
 			return v
 		}
@@ -138,7 +133,7 @@ func expandMCP(value string) (string, error) {
 	return result, err
 }
 
-func (m *mcpConfig) add(path, key, name string, spec mcpServer) error {
+func (m *Config) add(path, key, name string, spec server) error {
 	var config string
 	switch {
 	case spec.Command != "" && (spec.Type == "" || spec.Type == "stdio"):
@@ -150,7 +145,7 @@ func (m *mcpConfig) add(path, key, name string, spec mcpServer) error {
 		refs := map[string]bool{}
 		values := append(slices.Clone(spec.Args), spec.Command, spec.Cwd)
 		for _, v := range slices.AppendSeq(values, maps.Values(spec.Env)) {
-			for _, part := range mcpVariable.FindAllStringSubmatch(v, -1) {
+			for _, part := range variable.FindAllStringSubmatch(v, -1) {
 				refs[part[1]] = true
 			}
 		}
@@ -166,28 +161,25 @@ func (m *mcpConfig) add(path, key, name string, spec mcpServer) error {
 		}
 		var headers []string
 		for _, header := range slices.Sorted(maps.Keys(spec.Headers)) {
-			value, err := expandMCP(spec.Headers[header])
+			value, err := expand(spec.Headers[header])
 			if err != nil {
 				return err
 			}
-			ref := "CX_MCP_HEADER_" + strconv.Itoa(len(m.env))
-			m.env = append(m.env, ref+"="+value)
+			ref := "CX_MCP_HEADER_" + strconv.Itoa(len(m.Env))
+			m.Env = append(m.Env, ref+"="+value)
 			headers = append(headers, fmt.Sprintf("%q=%q", header, ref))
 		}
 		config = fmt.Sprintf("url=%q,env_http_headers={%s}", spec.URL, strings.Join(headers, ","))
 	default:
 		return errors.New("expected stdio or streamable HTTP")
 	}
-	m.args = append(m.args, "-c", "mcp_servers."+name+"={"+config+"}")
+	m.Args = append(m.Args, "-c", "mcp_servers."+name+"={"+config+"}")
 	return nil
 }
 
-func runMCP(path, key, name string) error {
-	servers, current, err := readMCP(path)
-	if err != nil {
-		return err
-	}
-	root, err := base()
+// Run rechecks the file and its approval before starting the named stdio server.
+func Run(root, path, key, name string) error {
+	servers, current, err := read(path)
 	if err != nil {
 		return err
 	}
@@ -198,24 +190,24 @@ func runMCP(path, key, name string) error {
 		return err
 	}
 	spec := servers[name]
-	command, err := expandMCP(spec.Command)
+	command, err := expand(spec.Command)
 	if err != nil {
 		return err
 	}
 	for i, arg := range spec.Args {
-		spec.Args[i], err = expandMCP(arg)
+		spec.Args[i], err = expand(arg)
 		if err != nil {
 			return err
 		}
 	}
 	cmd := exec.Command(command, spec.Args...)
-	cmd.Dir, err = expandMCP(spec.Cwd)
+	cmd.Dir, err = expand(spec.Cwd)
 	if err != nil {
 		return err
 	}
 	cmd.Env = cmd.Environ()
 	for k, v := range spec.Env {
-		value, err := expandMCP(v)
+		value, err := expand(v)
 		if err != nil {
 			return err
 		}

@@ -1,9 +1,11 @@
-package main
+package cli
 
 import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 func TestProjectMCP(t *testing.T) {
@@ -12,7 +14,7 @@ func TestProjectMCP(t *testing.T) {
 	s := state{root: filepath.Join(root, "home"), project: sub}
 	put := func(path, data string) {
 		t.Helper()
-		if err := write(path, []byte(data)); err != nil {
+		if err := privatefile.Write(path, []byte(data)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -23,7 +25,7 @@ func TestProjectMCP(t *testing.T) {
 	put(filepath.Join(sub, ".mcp.json"), `{"mcpServers":{"remote":{"url":"https://local.example","headers":{"Authorization":"${TEST_TOKEN}"}}}}`)
 	t.Setenv("TEST_TOKEN", "private")
 	deny := func(string, []string) bool { return false }
-	if err := s.loadMCP(deny); err != nil || len(s.mcp.args) != 0 {
+	if err := s.loadMCP(deny); err != nil || len(s.mcp.Args) != 0 {
 		t.Fatalf("unapproved config: %v", err)
 	}
 	if err := s.loadMCP(func(string, []string) bool { return true }); err != nil {
@@ -37,7 +39,7 @@ func TestProjectMCP(t *testing.T) {
 		}
 	}
 	put(path, `{"mcpServers":{"sample":{"command":"changed"}}}`)
-	if err := s.loadMCP(deny); err != nil || len(s.mcp.args) != 2 || !strings.Contains(s.mcp.args[1], "remote") {
+	if err := s.loadMCP(deny); err != nil || len(s.mcp.Args) != 2 || !strings.Contains(s.mcp.Args[1], "remote") {
 		t.Fatalf("changed config still trusted or unchanged config lost: %v", err)
 	}
 }

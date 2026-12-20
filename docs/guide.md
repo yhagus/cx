@@ -170,6 +170,15 @@ For npm installations this updates the bundled native executable only. The npm p
 
 ## Development
 
+The root `main.go` embeds the license notices and starts the CLI.
+
+- `internal/cli` handles commands, profiles, interactive prompts, and session supervision.
+- `internal/mcp` discovers project configuration, checks approval, and launches trusted stdio servers.
+- `internal/platform` handles file locking and process startup on Unix and Windows.
+- `internal/privatefile` writes settings, account data, and trust markers through private temporary files.
+
+Tests live alongside the code they exercise.
+
 ```sh
 go test -race ./...
 go vet ./...

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 func setHome(t *testing.T, dir string) {
@@ -41,12 +43,12 @@ func TestProfiles(t *testing.T) {
 	setHome(t, home)
 	stubCodex(t, home)
 	for _, args := range [][]string{{"add", "first"}, {"add", "second"}, {"use", "second"}, {"up", "second"}} {
-		if err := run(args); err != nil {
+		if err := Run(args); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, bad := range []string{"FIRST", "../x", "-y", "desktop"} {
-		if err := run([]string{"add", bad}); err == nil {
+		if err := Run([]string{"add", bad}); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
@@ -63,16 +65,16 @@ func TestProfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := run([]string{"remove", "second"}); err != nil {
+	if err := Run([]string{"remove", "second"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"add", "second"}); err == nil || !strings.Contains(err.Error(), "cx restore second") {
+	if err := Run([]string{"add", "second"}); err == nil || !strings.Contains(err.Error(), "cx restore second") {
 		t.Fatalf("expected restore instructions, got %v", err)
 	}
-	if err := run([]string{"restore", "second"}); err != nil {
+	if err := Run([]string{"restore", "second"}); err != nil {
 		t.Fatal(err)
 	}
 	s, err = load()
@@ -105,7 +107,7 @@ func TestAddOccupiedPath(t *testing.T) {
 		names = append(names, "link")
 	}
 	for _, name := range names {
-		if err := run([]string{"add", name}); err == nil || strings.Contains(err.Error(), "cx restore") {
+		if err := Run([]string{"add", name}); err == nil || strings.Contains(err.Error(), "cx restore") {
 			t.Errorf("expected a filesystem error for %s, got %v", name, err)
 		}
 	}
@@ -116,12 +118,12 @@ func TestDeleteProfile(t *testing.T) {
 	setHome(t, home)
 	stubCodex(t, home)
 	shared := filepath.Join(home, ".codex", "skills", "example")
-	if err := write(shared, []byte("keep")); err != nil {
+	if err := privatefile.Write(shared, []byte("keep")); err != nil {
 		t.Fatal(err)
 	}
 	command := func(op, name string) {
 		t.Helper()
-		if err := run([]string{op, name}); err != nil {
+		if err := Run([]string{op, name}); err != nil {
 			t.Fatalf("%s %s: %v", op, name, err)
 		}
 	}
@@ -143,12 +145,12 @@ func TestDeleteProfile(t *testing.T) {
 	if _, err := os.Lstat(s.profile("work")); !os.IsNotExist(err) {
 		t.Fatalf("expected profile directory to be gone, got %v", err)
 	}
-	if err := run([]string{"restore", "work"}); err == nil {
+	if err := Run([]string{"restore", "work"}); err == nil {
 		t.Fatal("restored deleted profile")
 	}
 	command("add", "work")
 	for _, name := range []string{"desktop", "../profiles", "missing"} {
-		if err := run([]string{"delete", name}); err == nil {
+		if err := Run([]string{"delete", name}); err == nil {
 			t.Errorf("accepted delete %q", name)
 		}
 	}
@@ -180,7 +182,7 @@ func TestDeleteRefusesSymlinkedProfilesDirectory(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(home, ".cx", "profiles")); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"delete", "work"}); err == nil {
+	if err := Run([]string{"delete", "work"}); err == nil {
 		t.Fatal("accepted symlinked profiles directory")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "work")); err != nil {
@@ -247,7 +249,7 @@ func TestAddLoginFailure(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
 	t.Setenv("PATH", home)
-	if err := run([]string{"add", "work"}); err == nil || !strings.Contains(err.Error(), "cx login work") {
+	if err := Run([]string{"add", "work"}); err == nil || !strings.Contains(err.Error(), "cx login work") {
 		t.Fatalf("expected login retry instructions, got %v", err)
 	}
 	s, err := load()
@@ -264,13 +266,13 @@ func TestRefreshAndCache(t *testing.T) {
 	setHome(t, home)
 	stub := stubCodex(t, home)
 	t.Setenv("OPENAI_API_KEY", "do-not-inherit")
-	if err := run([]string{"add", "work"}); err != nil {
+	if err := Run([]string{"add", "work"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(home, ".codex"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"quota"}); err != nil {
+	if err := Run([]string{"quota"}); err != nil {
 		t.Fatal(err)
 	}
 	s, err := load()
@@ -292,7 +294,7 @@ func TestRefreshAndCache(t *testing.T) {
 	if err := os.Remove(stub); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"quota"}); err != nil {
+	if err := Run([]string{"quota"}); err != nil {
 		t.Fatal(err)
 	}
 	s, err = load()
@@ -319,7 +321,10 @@ func TestOrder(t *testing.T) {
 func TestMain(m *testing.M) {
 	if os.Getenv("CX_TEST_AUTOMATION") == "1" && len(os.Args) > 1 {
 		if os.Args[1] == "daemon" || os.Args[1] == "quit" || os.Args[1] == "start" {
-			main()
+			if err := Run(os.Args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, "cx:", err)
+				os.Exit(1)
+			}
 			os.Exit(0)
 		}
 		if os.Args[1] == "app-server" {

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -12,6 +12,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/yhagus/cx/internal/platform"
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 // The worker holds this lock until all its Codex children have exited.
@@ -21,7 +24,7 @@ func daemonLock(root string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	ok, err := tryLock(f)
+	ok, err := platform.TryLock(f)
 	if !ok {
 		f.Close()
 		return nil, err
@@ -65,7 +68,7 @@ func daemon(args []string) error {
 		return err
 	}
 	defer control.Close()
-	if err = lock(control); err != nil {
+	if err = platform.Lock(control); err != nil {
 		return err
 	}
 	running, err := daemonRunning(root)
@@ -111,7 +114,7 @@ func daemon(args []string) error {
 			if err != nil {
 				return err
 			}
-			if err = write(entry, data); err != nil {
+			if err = privatefile.Write(entry, data); err != nil {
 				return fmt.Errorf("register cx at login: %w", err)
 			}
 			// GUI logins may lack the shell's Codex and Node search paths.
@@ -121,7 +124,7 @@ func daemon(args []string) error {
 					dirs = append(dirs, dir)
 				}
 			}
-			if err = write(mode, []byte(strings.Join(dirs, string(os.PathListSeparator)))); err != nil {
+			if err = privatefile.Write(mode, []byte(strings.Join(dirs, string(os.PathListSeparator)))); err != nil {
 				if !registered {
 					_ = removeIfPresent(entry)
 				}
@@ -133,7 +136,7 @@ func daemon(args []string) error {
 			}
 		}
 		cmd := exec.Command(exe, "daemon", "serve")
-		cmd.Dir, cmd.SysProcAttr = root, detached
+		cmd.Dir, cmd.SysProcAttr = root, platform.Detached()
 		if err = cmd.Start(); err != nil {
 			if !registered && action == "start" {
 				_ = removeIfPresent(entry)

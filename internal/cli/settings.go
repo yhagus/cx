@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 // Link only configuration resources. Never link the whole Codex home, which
@@ -73,12 +74,12 @@ func (s *state) shareSettings(name string) error {
 		}
 	}
 	if changed {
-		if err := write(path, data); err != nil {
+		if err := privatefile.Write(path, data); err != nil {
 			return err
 		}
 	}
 	if inherited != string(last) {
-		return write(marker, []byte(inherited))
+		return privatefile.Write(marker, []byte(inherited))
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -146,8 +146,8 @@ type backend struct {
 }
 
 func (s *state) chatServer(ctx context.Context, name string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "codex", append([]string{"app-server"}, s.mcp.args...)...)
-	cmd.Env = append(s.environment(name), s.mcp.env...)
+	cmd := exec.CommandContext(ctx, "codex", append([]string{"app-server"}, s.mcp.Args...)...)
+	cmd.Env = append(s.environment(name), s.mcp.Env...)
 	cmd.Dir = s.project
 	return cmd
 }

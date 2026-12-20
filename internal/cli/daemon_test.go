@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"os"
@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 func TestDaemonLifecycle(t *testing.T) {
@@ -80,7 +82,7 @@ func TestDaemonLifecycle(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if err = write(mode, data); err != nil {
+	if err = privatefile.Write(mode, data); err != nil {
 		t.Fatal(err)
 	}
 	renewed := filepath.Join(s.profile(primary), "renewed")

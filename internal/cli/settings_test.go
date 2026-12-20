@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"os"
@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 // withProfiles registers a "work" profile, writes desktop as the desktop
@@ -104,7 +105,7 @@ command = "x"
 		t.Error("rewrote an up-to-date profile")
 	}
 	next := "[agents.reviewer]\nconfig_file = 'agents/reviewer.toml'\n"
-	if err := write(filepath.Join(s.profile(primary), "config.toml"), []byte(next)); err != nil {
+	if err := privatefile.Write(filepath.Join(s.profile(primary), "config.toml"), []byte(next)); err != nil {
 		t.Fatal(err)
 	}
 	if _, text := shareAndRead(t, s, path); text != next {
@@ -119,10 +120,10 @@ func TestShareSettingsNewConfig(t *testing.T) {
 	desktop := "model_reasoning_effort = 'high'\n[projects.'/a']\ntrust_level = 'trusted'\n"
 	s, path := withProfiles(t, desktop, "")
 	auth := filepath.Join(s.profile("work"), "auth.json")
-	if err := write(auth, []byte("work")); err != nil {
+	if err := privatefile.Write(auth, []byte("work")); err != nil {
 		t.Fatal(err)
 	}
-	if err := write(filepath.Join(s.profile(primary), "auth.json"), []byte("desktop")); err != nil {
+	if err := privatefile.Write(filepath.Join(s.profile(primary), "auth.json"), []byte("desktop")); err != nil {
 		t.Fatal(err)
 	}
 	if _, text := shareAndRead(t, s, path); text != desktop {
@@ -141,11 +142,11 @@ func TestShareSettingsExistingProfile(t *testing.T) {
 		t.Skip("symlinks may require extra privileges")
 	}
 	s, path := withProfiles(t, "", "")
-	if err := write(filepath.Join(s.profile("work"), "agents", "local.toml"), []byte("local")); err != nil {
+	if err := privatefile.Write(filepath.Join(s.profile("work"), "agents", "local.toml"), []byte("local")); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"agents/reviewer.toml", "skills/example/SKILL.md", "rules/default.rules", "hooks.json"} {
-		if err := write(filepath.Join(s.profile(primary), name), []byte("shared")); err != nil {
+		if err := privatefile.Write(filepath.Join(s.profile(primary), name), []byte("shared")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,7 +176,7 @@ func TestShareSettingsKeepsProfileHookTrust(t *testing.T) {
 	shareAndRead(t, s, path)
 	key := filepath.Join(s.profile("work"), "hooks.json") + ":pre_tool_use:0:0"
 	approved := "model = 'old'\n[" + toml.Key{"hooks", "state", key}.String() + "]\ntrusted_hash = 'approved'\ntrusted_content_hash = 'content'\n"
-	if err := write(path, []byte(approved)); err != nil {
+	if err := privatefile.Write(path, []byte(approved)); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -198,7 +199,7 @@ func TestLaunchKeepsProfileReasoningEffort(t *testing.T) {
 	desktop := "model = 'a'\nmodel_reasoning_effort = 'medium'\n[tui]\ncolor = true\n"
 	s, path := withProfiles(t, desktop, "")
 	shareAndRead(t, s, path)
-	if err := write(path, []byte("model = 'a'\nmodel_reasoning_effort = 'xhigh'\n")); err != nil {
+	if err := privatefile.Write(path, []byte("model = 'a'\nmodel_reasoning_effort = 'xhigh'\n")); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -212,7 +213,7 @@ func TestLaunchKeepsProfileReasoningEffort(t *testing.T) {
 func TestInheritedEffortFollowsDesktop(t *testing.T) {
 	s, path := withProfiles(t, "model_reasoning_effort = 'medium'", "")
 	shareAndRead(t, s, path)
-	if err := write(filepath.Join(s.profile(primary), "config.toml"), []byte("model_reasoning_effort = 'high'")); err != nil {
+	if err := privatefile.Write(filepath.Join(s.profile(primary), "config.toml"), []byte("model_reasoning_effort = 'high'")); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := shareAndRead(t, s, path)

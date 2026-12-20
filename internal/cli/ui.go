@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -189,7 +189,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 			err = s.refresh(ctx)
 		case "use", "up", "down", "add", "restore":
 			if len(args) == 2 {
-				err = run(args)
+				err = Run(args)
 			} else {
 				err = errors.New("expected an alias")
 			}

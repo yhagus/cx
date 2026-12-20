@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"crypto/sha256"
@@ -74,7 +74,7 @@ func TestUpdateBinary(t *testing.T) {
 }
 
 func TestUpdateArguments(t *testing.T) {
-	if err := run([]string{"update", "--force"}); err == nil {
+	if err := Run([]string{"update", "--force"}); err == nil {
 		t.Fatal("unexpected flag accepted")
 	}
 	a, _ := versionParts("0.10.0")
