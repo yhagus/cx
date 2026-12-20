@@ -4,7 +4,7 @@ One person manages their own ChatGPT accounts through a Go terminal companion to
 
 ## Experimental supervised runs
 
-`cx` automatically attempts to resume the current thread under another registered login on a terminal usage-limit error. It shares the session file across those profiles. Only the background daemon started by `cx start` warms standby accounts. See [automatic fallback](../README.md#automatic-fallback-experimental) and [background warm-up](../README.md#background-daemon) for details.
+`cx` automatically attempts to resume the current thread under another registered login on a terminal usage-limit error. It shares the session file across those profiles. Only the background daemon started by `cx start` warms standby accounts. See [automatic fallback](guide.md#automatic-fallback-experimental) and [background warm-up](guide.md#background-daemon) for details.
 
 ## Account dashboard
 
