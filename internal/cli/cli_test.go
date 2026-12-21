@@ -149,7 +149,7 @@ func TestDeleteProfile(t *testing.T) {
 		t.Fatal("restored deleted profile")
 	}
 	command("add", "work")
-	for _, name := range []string{"desktop", "../profiles", "missing"} {
+	for _, name := range []string{"../profiles", "missing"} {
 		if err := Run([]string{"delete", name}); err == nil {
 			t.Errorf("accepted delete %q", name)
 		}
@@ -336,6 +336,12 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
+	if len(os.Args) == 2 && os.Args[1] == "logout" {
+		if os.Remove(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json")) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "login" {
 		if os.Getenv("OPENAI_API_KEY") != "" || os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "login-called"), nil, 0600) != nil {
 			os.Exit(1)
@@ -362,6 +368,12 @@ func TestMain(m *testing.M) {
 		if !in.Scan() {
 			os.Exit(3)
 		}
+		if strings.Contains(response, `"id":2`) {
+			if data, err := os.ReadFile("auth-error"); err == nil {
+				fmt.Printf(`{"id":2,"error":{"message":%q}}`+"\n", string(data))
+				os.Exit(0)
+			}
+		}
 		if response != "" {
 			fmt.Println(response)
 		}
@@ -372,7 +384,7 @@ func TestAccountGroupsPreservePriority(t *testing.T) {
 	s := state{Selected: "work", Accounts: []account{{Name: "work"}, {Name: primary}, {Name: "spare"}}}
 	var out strings.Builder
 	s.writeAccounts(&out, false)
-	want := "DESKTOP\n 2  desktop [primary] · unknown\n\nOTHER ACCOUNTS\n 1  work [selected] · unknown\n 3  spare · unknown\n"
+	want := "DESKTOP\nd1  desktop · unknown\nOTHER ACCOUNTS\n 1  work [selected] · unknown\n 2  spare · unknown\n"
 	if out.String() != want {
 		t.Fatalf("unexpected account groups:\n%s", out.String())
 	}

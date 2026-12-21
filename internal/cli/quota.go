@@ -28,6 +28,8 @@ type limits struct {
 
 type account struct {
 	Name      string
+	Desktop   bool   `json:",omitempty"`
+	Stale     bool   `json:",omitempty"`
 	LoginHash string `json:",omitempty"`
 	Checked   int64
 	Failed    bool
@@ -49,7 +51,7 @@ func (a account) recent(t time.Time) bool {
 	return !a.Failed && age >= 0 && age < 900
 }
 
-func (a account) stale(t time.Time) bool {
+func (a account) quotaExpired(t time.Time) bool {
 	if !a.recent(t) {
 		return true
 	}
@@ -68,11 +70,11 @@ func (a account) exhausted(t time.Time) bool {
 			return true
 		}
 	}
-	return a.Limits.Reached != "" && !a.stale(t)
+	return a.Limits.Reached != "" && !a.quotaExpired(t)
 }
 
 func (a account) available(t time.Time) bool {
-	return !a.exhausted(t) && len(a.windows()) > 0 && !a.stale(t)
+	return !a.exhausted(t) && len(a.windows()) > 0 && !a.quotaExpired(t)
 }
 
 type rpc struct {
@@ -97,6 +99,12 @@ func (r rpc) call(id int, method string, params any, result any) error {
 			continue
 		}
 		if len(msg.Error) > 0 || len(msg.Result) == 0 || string(msg.Result) == "null" {
+			if method == "account/read" || method == "account/rateLimits/read" {
+				var failure struct{ Message string }
+				if json.Unmarshal(msg.Error, &failure) == nil && permanentFailure(failure.Message) {
+					return errStale
+				}
+			}
 			return fmt.Errorf("%s unavailable", method)
 		}
 		return json.Unmarshal(msg.Result, result)
@@ -145,10 +153,10 @@ func (s *state) readQuota(ctx context.Context, name string, renew bool) (limits,
 	}
 	var q struct{ RateLimits limits }
 	if err = r.call(3, "account/rateLimits/read", nil, &q); err != nil {
-		return limits{}, "", err
+		return limits{}, user.Account.Email, err
 	}
 	if q.RateLimits.Primary == nil && q.RateLimits.Secondary == nil {
-		return limits{}, "", errors.New("no quota windows reported")
+		return limits{}, user.Account.Email, errors.New("no quota windows reported")
 	}
 	q.RateLimits.Plan = user.Account.PlanType
 	return q.RateLimits, user.Account.Email, nil
@@ -171,6 +179,7 @@ func (s *state) checkQuota(ctx context.Context, name string, renew bool) (accoun
 		}
 		row = current.Accounts[i]
 		row.Failed = err != nil
+		row.Stale = errors.Is(err, errStale)
 		if err == nil {
 			row.Checked = time.Now().Unix()
 			row.LoginHash = loginHash(email)

@@ -46,13 +46,14 @@ type settings struct {
 }
 
 type state struct {
-	Selected string
-	Warmed   map[string]int64 `json:",omitempty"`
-	Accounts []account
-	root     string
-	project  string
-	mcp      mcp.Config
-	prefs    settings
+	RemovedDesktop map[string]bool `json:",omitempty"`
+	Selected       string
+	Warmed         map[string]int64 `json:",omitempty"`
+	Accounts       []account
+	root           string
+	project        string
+	mcp            mcp.Config
+	prefs          settings
 }
 
 var valid = regexp.MustCompile("^[a-z][a-z0-9_-]{0,31}$")
@@ -91,8 +92,8 @@ func load() (*state, error) {
 		}
 		seen[a.Name] = true
 	}
-	if !seen[s.Selected] || !seen[primary] {
-		return nil, errors.New("missing selected or desktop profile")
+	if !seen[s.Selected] && (len(s.Accounts) != 0 || s.Selected != "") {
+		return nil, errors.New("missing selected profile")
 	}
 	if _, err = toml.Decode(defaults, &s.prefs); err != nil {
 		return nil, err
@@ -158,7 +159,13 @@ func edit(op, name string) error {
 	}
 	return change(func(s *state) error {
 		i := s.index(name)
+		if op == "add" && (name == primary || numbered.MatchString(name)) {
+			return errors.New("reserved alias")
+		}
 		if op == "restore" {
+			if name == primary && !s.RemovedDesktop[name] {
+				return errors.New("no removed desktop login to restore")
+			}
 			if i >= 0 {
 				return errors.New("already registered")
 			}
@@ -169,7 +176,7 @@ func edit(op, name string) error {
 			if !info.IsDir() {
 				return errors.New("expected profile directory")
 			}
-			s.Accounts = append(s.Accounts, account{Name: name})
+			s.register(name, s.RemovedDesktop[name])
 			return nil
 		}
 		if op == "add" {
@@ -189,7 +196,7 @@ func edit(op, name string) error {
 				return fmt.Errorf("create new profile: %w", err)
 			}
 			s.shareSettingsOrWarn(name)
-			s.Accounts = append(s.Accounts, account{Name: name})
+			s.register(name, false)
 			return nil
 		}
 		if i < 0 && op != "delete" {
@@ -197,22 +204,7 @@ func edit(op, name string) error {
 		}
 		switch op {
 		case "remove", "delete":
-			if name == primary {
-				return errors.New("desktop is protected")
-			}
-			if op == "delete" {
-				err := deleteProfileDir(s.profile(name))
-				if err != nil && !(i >= 0 && errors.Is(err, os.ErrNotExist)) {
-					return err
-				}
-				if i < 0 {
-					return nil
-				}
-			}
-			s.Accounts = slices.Delete(s.Accounts, i, i+1)
-			if s.Selected == name {
-				s.Selected = primary
-			}
+			return s.drop(name, op == "delete")
 		case "use":
 			s.Selected = name
 		case "up", "down":

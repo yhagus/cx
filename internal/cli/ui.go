@@ -99,19 +99,29 @@ func (s *state) show(compact bool) {
 }
 
 func (s *state) writeAccounts(out io.Writer, compact bool) {
+	if len(s.Accounts) == 0 {
+		fmt.Fprintln(out, "No accounts. Run cx auth to sign in.")
+		return
+	}
 	now := time.Now()
 	if compact {
 		s.writeAccount(out, s.index(s.Selected), now, true)
 		return
 	}
-	fmt.Fprintln(out, "DESKTOP")
-	s.writeAccount(out, s.index(primary), now, false)
-	if len(s.Accounts) > 1 {
-		fmt.Fprintln(out, "\nOTHER ACCOUNTS")
+	for _, desktop := range []bool{true, false} {
+		heading := "OTHER ACCOUNTS"
+		if desktop {
+			heading = "DESKTOP"
+		}
 		for i, a := range s.Accounts {
-			if a.Name != primary {
-				s.writeAccount(out, i, now, false)
+			if a.desktop() != desktop {
+				continue
 			}
+			if heading != "" {
+				fmt.Fprintln(out, heading)
+				heading = ""
+			}
+			s.writeAccount(out, i, now, false)
 		}
 	}
 }
@@ -120,13 +130,13 @@ func (s *state) writeAccount(out io.Writer, i int, now time.Time, compact bool) 
 	a := s.Accounts[i]
 	chosen := a.Name == s.Selected
 	if !compact {
-		fmt.Fprintf(out, "%2d  ", i+1)
+		fmt.Fprintf(out, "%2s  ", s.number(i))
+	}
+	if a.Stale {
+		fmt.Fprint(out, "⚠ ")
 	}
 	fmt.Fprint(out, a.Name)
 	if !compact {
-		if a.Name == primary {
-			fmt.Fprint(out, " [primary]")
-		}
 		if chosen {
 			fmt.Fprint(out, " [selected]")
 		}
@@ -137,14 +147,12 @@ func (s *state) writeAccount(out io.Writer, i int, now time.Time, compact bool) 
 	if len(a.windows()) == 0 {
 		fmt.Fprint(out, " · unknown")
 	} else {
-		stale := a.stale(now)
-		if stale {
-			fmt.Fprint(out, " · stale")
-		} else if !a.available(now) {
+		expired := a.quotaExpired(now)
+		if !expired && !a.available(now) {
 			fmt.Fprint(out, " · limited")
 		}
 		for _, w := range a.windows() {
-			fmt.Fprint(out, " · ", s.meter(w, now, compact || stale))
+			fmt.Fprint(out, " · ", s.meter(w, now, compact || expired))
 		}
 		if !compact {
 			fmt.Fprint(out, " · checked ", time.Unix(a.Checked, 0).Format("Jan 02 15:04"))
@@ -161,8 +169,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 		}
 		fmt.Println("\ncx  /  accounts")
 		s.show(false)
-		selected := s.Accounts[s.index(s.Selected)]
-		if selected.exhausted(time.Now()) {
+		if len(s.Accounts) > 0 && s.Accounts[s.index(s.Selected)].exhausted(time.Now()) {
 			if next := s.firstAvailable(time.Now()); next != "" {
 				fmt.Println("First available in your list:", next)
 			} else {
@@ -172,7 +179,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 		if !terminal(os.Stdin) {
 			return nil
 		}
-		fmt.Print("\nuse NAME · up/down NAME · add NAME · restore NAME · refresh · q to close · quit to stop daemon and exit\n› ")
+		fmt.Print("\nuse NAME|NUMBER · up/down NAME|NUMBER · add NAME · restore NAME · refresh · q to close · quit to stop daemon and exit\n› ")
 		if !in.Scan() {
 			return in.Err()
 		}

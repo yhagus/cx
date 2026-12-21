@@ -8,9 +8,17 @@ This glossary distinguishes the work a person wants to continue from the connect
 One of the owner's independently authorized ChatGPT identities. An account can have access to several workspaces.
 _Avoid_: Subscription, workspace
 
-**Primary account**:
-The account the owner reserves for ChatGPT Desktop and Remote Control. It can differ from the account selected for terminal work.
-_Avoid_: Default account
+**Desktop account**:
+An account the owner groups with other desktop logins. Membership does not indicate which account is signed in to the Desktop application.
+_Avoid_: Primary account, protected account
+
+**Account number**:
+An account's current position within its group. Desktop numbers start with `d`, such as `d1`. Other accounts use plain numbers, such as `1`.
+_Avoid_: Account ID
+
+**Stale account**:
+An account whose credentials are confirmed revoked or otherwise unusable and cannot be refreshed. Missing quota data alone says nothing about credential validity.
+_Avoid_: Inactive account
 
 **Selected account**:
 The account chosen for the next terminal launch. Existing terminals can each be using a different account.

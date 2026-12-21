@@ -82,3 +82,55 @@ func TestUpdateArguments(t *testing.T) {
 		t.Fatalf("invalid numeric version %v", a)
 	}
 }
+
+func TestStartupUpdateChoices(t *testing.T) {
+	for _, tc := range []struct {
+		input          string
+		install, never bool
+	}{
+		{"yes\n", true, false}, {"y\n", true, false}, {"No\n", false, false}, {"\n", true, false}, {"", false, false}, {"invalid\nNEVER\n", false, true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			root := t.TempDir()
+			marker := filepath.Join(root, skipUpdates)
+			installed := false
+			var out strings.Builder
+			err := (candidate{tag: "v99.0.0"}).prompt(strings.NewReader(tc.input), &out, marker, func() error { installed = true; return nil })
+			if err != nil || installed != tc.install || !strings.Contains(out.String(), "v99.0.0") {
+				t.Fatalf("installed=%v prompt=%q err=%v", installed, out.String(), err)
+			}
+			_, err = os.Stat(marker)
+			if (err == nil) != tc.never {
+				t.Fatalf("never marker: %v", err)
+			}
+			if tc.never {
+				client := &http.Client{Transport: releaseTransport(func(*http.Request) (*http.Response, error) { t.Error("network access after Never"); return nil, io.EOF })}
+				startupUpdate(t.Context(), root, client)()
+			}
+		})
+	}
+}
+
+func TestStartupLookupOverlapsProfileWork(t *testing.T) {
+	started := make(chan struct{})
+	resume := make(chan struct{})
+	client := &http.Client{Transport: releaseTransport(func(req *http.Request) (*http.Response, error) {
+		close(started)
+		select {
+		case <-resume:
+			return nil, io.EOF
+		case <-req.Context().Done():
+			t.Error("lookup blocked startup")
+			return nil, req.Context().Err()
+		}
+	})}
+	finish := startupUpdate(t.Context(), t.TempDir(), client)
+	<-started
+	// The caller can complete profile selection while GitHub is still pending.
+	s := state{Selected: "work", Accounts: []account{{Name: "work"}}}
+	if name, err := s.chooseLaunchProfile(t.Context()); name != "work" || err != nil {
+		t.Fatal(name, err)
+	}
+	close(resume)
+	finish()
+}

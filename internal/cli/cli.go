@@ -18,20 +18,23 @@ import (
 	"github.com/yhagus/cx/internal/privatefile"
 )
 
-const version = "1.5.3"
+const version = "1.6.0"
 
 const help = `cx ` + version + ` · Codex profiles
 
 cx                       Start Codex with automatic chat fallback across profiles
 cx resume [THREAD_ID]    Pick a thread from this directory in any profile, open it with an available profile
 cx dashboard             Open the interactive account dashboard
+cx auth [NAME] [--desktop]  Sign in to a new profile
+cx delete --stale [--yes]  Recheck and delete invalid logins
+Account targets accept aliases, 1, d1, etc. Use --alias NAME for literal aliases.
 cx add NAME              Create a profile and sign in through Codex
-cx login NAME            Sign in again to a secondary profile
+cx login NAME            Sign in again to a profile
 cx use NAME              Select for future launches
 cx up|down NAME          Move one position
 cx restore NAME          Register a previously removed profile
 cx remove NAME           Unregister, keeping files
-cx delete NAME           Permanently delete a secondary profile and its local files
+cx delete NAME           Permanently delete a profile (preserves shared desktop files)
 cx accounts | status     Cached listing or compact prompt
 cx quota                 Refresh via Codex
 cx start                 Refresh tokens and quota, warm standby accounts (uses quota), start at login
@@ -80,6 +83,9 @@ func Run(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
+		if s.Selected == "" {
+			return errors.New("no accounts. Run cx auth to sign in")
+		}
 		return s.supervise()
 	}
 	in := bufio.NewScanner(os.Stdin)
@@ -98,6 +104,27 @@ func Run(args []string) error {
 			return err
 		}
 		return dashboard(context.Background(), in)
+	}
+	if args[0] == "auth" {
+		return s.auth(args[1:])
+	}
+	if args[0] == "delete" && len(args) >= 2 && args[1] == "--stale" {
+		if len(args) > 3 || len(args) == 3 && args[2] != "--yes" {
+			return errors.New("usage: cx delete --stale [--yes]")
+		}
+		return s.deleteStale(in, len(args) == 3)
+	}
+	switch args[0] {
+	case "use", "login", "delete", "remove", "up", "down":
+		if len(args) == 3 && args[1] == "--alias" {
+			args = []string{args[0], args[2]}
+		} else if len(args) == 2 && numbered.MatchString(args[1]) {
+			name := s.resolve(args[1])
+			if name == "" {
+				return errors.New("unknown account number. Use --alias NAME for a literal alias")
+			}
+			args = []string{args[0], name}
+		}
 	}
 	if len(args) == 2 {
 		op, name := args[0], args[1]
@@ -119,15 +146,15 @@ func Run(args []string) error {
 		case "restore", "use", "remove", "delete", "up", "down":
 			return edit(op, name)
 		case "login":
-			if name == primary || s.index(name) < 0 {
-				return errors.New("login requires a registered secondary alias")
+			if s.index(name) < 0 {
+				return errors.New("login requires a registered account")
 			}
 			if err := change(func(current *state) error {
 				i := current.index(name)
 				if i < 0 {
 					return errors.New("unknown alias")
 				}
-				current.Accounts[i] = account{Name: name}
+				current.Accounts[i] = account{Name: name, Desktop: current.Accounts[i].Desktop}
 				return nil
 			}); err != nil {
 				return err

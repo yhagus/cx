@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yhagus/cx/internal/privatefile"
 )
 
 const latestRelease = "https://api.github.com/repos/yhagus/cx/releases/latest"
@@ -45,24 +48,31 @@ func versionParts(v string) ([]int, error) {
 	return numbers, nil
 }
 
-func update(check bool) error {
+func executablePath() (string, error) {
 	target, err := os.Executable()
 	if err != nil {
-		return err
+		return "", err
 	}
-	target, err = filepath.EvalSymlinks(target)
+	return filepath.EvalSymlinks(target)
+}
+
+func update(check bool) error {
+	target, err := executablePath()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	client := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return updateBinary(ctx, releaseClient(), target, check)
+}
+
+func releaseClient() *http.Client {
+	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || len(via) >= 10 {
 			return errors.New("invalid release redirect")
 		}
 		return nil
 	}}
-	return updateBinary(ctx, client, target, check)
 }
 
 func fetchRelease(ctx context.Context, client *http.Client, url string) (io.ReadCloser, error) {
@@ -93,30 +103,51 @@ func platformAsset() string {
 func updateBinary(ctx context.Context, client *http.Client, target string, check bool) error {
 	stop := spinner("Checking for updates")
 	defer stop()
-	body, err := fetchRelease(ctx, client, latestRelease)
+	offer, err := lookupUpdate(ctx, client)
+	stop()
 	if err != nil {
 		return err
+	}
+	if offer.size == 0 {
+		fmt.Printf("cx %s is up to date (latest release %s).\n", version, offer.tag)
+		return nil
+	}
+	if check {
+		fmt.Printf("cx %s available (installed v%s). Run cx update to install.\n", offer.tag, version)
+		return nil
+	}
+	return offer.install(ctx, client, target)
+}
+
+type candidate struct {
+	tag    string
+	size   int64
+	digest []byte
+}
+
+func lookupUpdate(ctx context.Context, client *http.Client) (candidate, error) {
+	body, err := fetchRelease(ctx, client, latestRelease)
+	if err != nil {
+		return candidate{}, err
 	}
 	defer body.Close()
 	var r release
 	if err = json.NewDecoder(io.LimitReader(body, 2<<20)).Decode(&r); err != nil {
-		return err
+		return candidate{}, err
 	}
-	stop()
 	if r.Draft || r.Prerelease || !strings.HasPrefix(r.Tag, "v") {
-		return errors.New("expected a stable release tag")
+		return candidate{}, errors.New("expected a stable release tag")
 	}
 	latest, err := versionParts(r.Tag[1:])
 	if err != nil {
-		return err
+		return candidate{}, err
 	}
 	installed, err := versionParts(version)
 	if err != nil {
-		return err
+		return candidate{}, err
 	}
 	if slices.Compare(latest, installed) <= 0 {
-		fmt.Printf("cx %s is up to date (latest release %s).\n", version, r.Tag)
-		return nil
+		return candidate{tag: r.Tag}, nil
 	}
 	name := platformAsset()
 	for _, a := range r.Assets {
@@ -125,28 +156,100 @@ func updateBinary(ctx context.Context, client *http.Client, target string, check
 		}
 		digest, err := hex.DecodeString(strings.TrimPrefix(a.Digest, "sha256:"))
 		if !strings.HasPrefix(a.Digest, "sha256:") || err != nil || len(digest) != sha256.Size || a.Size <= 0 || a.Size > 128<<20 {
-			return errors.New("invalid release checksum or size")
+			return candidate{}, errors.New("invalid release checksum or size")
 		}
-		if check {
-			fmt.Printf("cx %s available (installed v%s). Run cx update to install.\n", r.Tag, version)
+
+		return candidate{tag: r.Tag, size: a.Size, digest: digest}, nil
+	}
+	return candidate{}, fmt.Errorf("release %s has no %s binary", r.Tag, name)
+}
+
+func (offer candidate) install(ctx context.Context, client *http.Client, target string) error {
+	url := "https://github.com/yhagus/cx/releases/download/" + offer.tag + "/" + platformAsset()
+	finish := spinner("Installing update")
+	defer finish()
+	binary, err := fetchRelease(ctx, client, url)
+	if err != nil {
+		return err
+	}
+	defer binary.Close()
+	if err = installBinary(target, binary, offer.size, offer.digest); err != nil {
+		return fmt.Errorf("update %s: %w", target, err)
+	}
+	finish()
+	fmt.Printf("Updated cx v%s to %s at %s.\n", version, offer.tag, target)
+	return nil
+}
+
+const skipUpdates = "skip-startup-updates"
+
+// Start before profile selection. Only the foreground reads terminal input.
+func startupUpdate(ctx context.Context, root string, client *http.Client) func() {
+	marker := filepath.Join(root, skipUpdates)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		return func() {}
+	}
+	check, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	ready := make(chan candidate, 1)
+	go func() {
+		defer cancel()
+		offer, err := lookupUpdate(check, client)
+		if err == nil {
+			ready <- offer
+		}
+		close(ready)
+	}()
+	return func() {
+		stop := spinner("Checking for updates")
+		var offer candidate
+		select {
+		case offer = <-ready:
+		case <-ctx.Done():
+		}
+		stop()
+		if offer.size == 0 {
+			return
+		}
+		err := offer.prompt(os.Stdin, os.Stdout, marker, func() error {
+			target, err := executablePath()
+			if err != nil {
+				return err
+			}
+			download, done := context.WithTimeout(ctx, 2*time.Minute)
+			defer done()
+			if err := offer.install(download, client, target); err != nil {
+				return err
+			}
+			fmt.Println("The new version will run next time you start cx.")
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "cx: continuing without update:", err)
+		}
+	}
+}
+
+func (offer candidate) prompt(input io.Reader, out io.Writer, marker string, install func() error) error {
+	in := bufio.NewScanner(input)
+	fmt.Fprintf(out, "cx %s is available (installed v%s).\n", offer.tag, version)
+	for {
+		fmt.Fprint(out, "Update now? [Y]es / [n]o / never: ")
+		if !in.Scan() {
+			return in.Err()
+		}
+		switch strings.ToLower(strings.TrimSpace(in.Text())) {
+		case "yes", "y", "":
+			return install()
+		case "no", "n":
+			return nil
+		case "never":
+			if err := privatefile.Write(marker, nil); err != nil {
+				return err
+			}
+			fmt.Fprintln(out, "Startup checks disabled. You can still run cx update.")
 			return nil
 		}
-		url := "https://github.com/yhagus/cx/releases/download/" + r.Tag + "/" + name
-		finish := spinner("Installing update")
-		defer finish()
-		binary, err := fetchRelease(ctx, client, url)
-		if err != nil {
-			return err
-		}
-		defer binary.Close()
-		if err = installBinary(target, binary, a.Size, digest); err != nil {
-			return fmt.Errorf("update %s: %w", target, err)
-		}
-		finish()
-		fmt.Printf("Updated cx v%s to %s at %s.\n", version, r.Tag, target)
-		return nil
 	}
-	return fmt.Errorf("release %s has no %s binary", r.Tag, name)
 }
 
 func installBinary(target string, src io.Reader, size int64, digest []byte) error {

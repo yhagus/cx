@@ -38,7 +38,13 @@ Add `~/.local/bin` to your `PATH`, then run `cx` with your existing Codex login.
 ```sh
 # Profiles and fallback
 cx add work             # Sign in to another account
-cx use work             # Select it for future launches
+cx auth                 # Sign in and derive an alias from your email
+cx auth --desktop       # Add a login to the desktop group
+cx accounts             # Show current group numbers and aliases
+cx use 1                # Select the first regular profile
+cx use d2               # Select the second desktop profile
+cx use work             # Select by alias for future launches
+cx delete --stale       # Recheck invalid logins and preview permanent deletion
 cx use desktop          # Switch back to your original login
 cx up work              # Raise fallback priority one position
 cx down work            # Lower it one position

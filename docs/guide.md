@@ -54,6 +54,12 @@ If sign-in is interrupted, retry with `cx login work`. Switch back with `cx use 
 
 ## Profiles and quota
 
+Use `cx auth` for a regular profile or `cx auth --desktop` for a desktop profile. Supply an alias with `cx auth work` or `cx auth personal --desktop`. Otherwise cx derives a public alias from the part of your email before `@` and adds a suffix such as `-2` for duplicates. Choose an explicit alias if you want to keep that part of your email private.
+
+The original `desktop` login starts at `d1`. Additional desktop logins have separate Codex homes. Selecting one changes future terminal launches and leaves the Desktop app's login alone.
+
+Run `cx accounts` before using a number. Regular accounts use `1`, `2`, … and desktop accounts use `d1`, `d2`, … in current display order. Numbers can change after reordering or deletion. Use them with `use`, `login`, `up`, `down`, `remove`, and `delete`. For an existing alias that looks like a number, use `cx use --alias d1` or the equivalent with another command. Restore removed profiles by alias.
+
 | Command | What it does |
 | --- | --- |
 | `cx dashboard` | Open the interactive account list. |
@@ -67,11 +73,13 @@ If sign-in is interrupted, retry with `cx login work`. Switch back with `cx use 
 | `cx config` | Create the preferences file if needed and print its path. |
 | `cx --help` | Show the version and all commands. |
 
-Close sessions using the profile before deleting it. Deletion runs immediately and cannot be undone with `cx restore`. If you delete the selected profile, future launches use `desktop`. Run `cx add work` to start fresh with the same alias.
+Close sessions using the profile before deleting it. Deletion runs immediately and cannot be undone with `cx restore`. Deleting the original `desktop` runs Codex logout and can disconnect Remote Control. It preserves shared settings, skills and history. Removing or deleting the selected account selects the first remaining profile in fallback order. Both groups can be empty. Run `cx auth` to start again. Run `cx add work` to start fresh with the same alias.
+
+A ⚠ before an alias means Codex reported a permanently expired, reused or revoked refresh token. Use `cx login NAME` to sign in again. `cx delete --stale` checks both groups, lists confirmed failures and asks before deleting them. `--yes` skips confirmation. Unverified failures, missing quota and exhausted limits never qualify. Some Codex versions hide refresh errors, so affected accounts may be skipped.
 
 In the dashboard, type `use work`, `up work`, `down work`, or `restore work` and press Enter. Use `r` to refresh and `q` to close. Recommendations never change your selection.
 
-Opening the dashboard refreshes quota unless the [background daemon](#background-daemon) is running. Each refresh starts one temporary Codex app server at a time. Readings become stale after a failed refresh, a quota reset, or 15 minutes.
+Opening the dashboard refreshes quota unless the [background daemon](#background-daemon) is running. Each refresh runs up to four temporary Codex app servers concurrently. Quota readings expire after a failed refresh, a quota reset, or 15 minutes.
 
 ### What profiles share
 
@@ -117,11 +125,11 @@ After confirmation, cx starts a new conversation with the note as its prompt. Au
 
 Every `cx` session starts with fallback enabled. Older `[fallback].enabled` and `[warmup].enabled` settings are ignored.
 
-The dashboard and account listings show `desktop` in its own section. The numbers show fallback priority across both sections.
+Both groups share one fallback order. Moving a profile across a profile in the other group changes priority even when its displayed number stays the same.
 
 For `cx`, `cx resume`, and `cx handoff`, a fully used quota window blocks the profile until its own reset or a newer successful reading shows recovery. This holds even after 15 minutes, a failed refresh, or a reset in the other window. Without a known limit, cx keeps the selected profile.
 
-If the selected profile is blocked, cx saves the first distinct login with fresh availability in priority order. If none is available from cache, cx checks other eligible profiles live and stops if it cannot verify one. When the daemon is offline, plain `cx` also refreshes quota in the background after launch.
+If the selected profile is blocked, cx saves the first distinct login with fresh availability in priority order. If none is available from cache, cx checks other eligible profiles live and stops if it cannot verify one. When the daemon is offline, plain `cx` also refreshes quota in the background during startup for multiple profiles.
 
 On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profiles in priority order. It skips duplicate emails, failed or stale readings, and exhausted accounts. It keeps the terminal open, resumes the same thread ID on the next eligible account, then sends a new continuation message. The failed turn stays in history. Review any interrupted external actions, since a model may repeat work. A network failure or ordinary rate limit does not trigger a switch. A mid-session switch leaves the saved selection unchanged.
 
@@ -159,6 +167,14 @@ prompt = "Reply with OK."
 
 ## Update
 
+Interactive `cx` checks GitHub for a newer stable version alongside startup quota checks. The lookup has a 1.5-second timeout. If it fails or there is no compatible update, startup continues silently. Other commands and noninteractive launches skip the automatic check.
+
+- **Yes** or Enter downloads and verifies the offered version. The next launch uses it.
+- **No** skips this time.
+- **Never** disables future startup checks. Remove `~/.cx/skip-startup-updates` to enable them again.
+
+Manual updates remain available with either command below.
+
 ```sh
 cx update --check
 cx update
@@ -192,7 +208,7 @@ The build writes binaries, installers, the npm tarball, and SHA-256 digests to `
 
 Offline tests with Codex CLI 0.177.4 on macOS covered the terminal connection and resuming a linked thread in a second home. Simulated profiles covered a complete fallback. Live tests covered quota retrieval for one account and signed-out isolation with temporary homes.
 
-Live cross-account fallback, concurrent authenticated profiles, and uninterrupted ChatGPT Remote Control remain unverified. cx never requests pairing changes or desktop logout. The `desktop` label does not indicate pairing health.
+Live cross-account fallback, concurrent authenticated profiles, and uninterrupted ChatGPT Remote Control remain unverified. Explicitly deleting the original desktop login requests logout. The `desktop` label does not indicate pairing health.
 
 ## License
 

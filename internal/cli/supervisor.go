@@ -76,7 +76,7 @@ func (s *state) refreshLaunchQuota(ctx context.Context, launched string) {
 		if ctx.Err() != nil {
 			return
 		}
-		if a.Name == launched || a.stale(time.Now()) || a.LoginHash == "" {
+		if a.Name == launched || a.quotaExpired(time.Now()) || a.LoginHash == "" {
 			s.probe(ctx, a.Name)
 		}
 	}
@@ -86,10 +86,18 @@ func (s *state) supervise() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var active atomic.Value
+	finishUpdate := func() {}
+	if terminal(os.Stdin) && terminal(os.Stdout) {
+		finishUpdate = startupUpdate(ctx, s.root, releaseClient())
+	}
 	name, err := s.chooseLaunchProfile(ctx)
 	if err != nil {
 		return err
 	}
+	if len(s.Accounts) > 1 {
+		go s.refreshLaunchQuota(ctx, name)
+	}
+	finishUpdate()
 	if err := s.loadMCP(approveMCP); err != nil {
 		return err
 	}
@@ -132,9 +140,6 @@ func (s *state) supervise() error {
 	}
 	if err := s.saveLaunchProfile(name); err != nil {
 		fmt.Fprintf(os.Stderr, "cx: could not save selected profile %s: %v\n", name, err)
-	}
-	if len(s.Accounts) > 1 {
-		go s.refreshLaunchQuota(ctx, name)
 	}
 	return cmd.Wait()
 }
