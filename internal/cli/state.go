@@ -11,39 +11,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/yhagus/cx/internal/mcp"
 	"github.com/yhagus/cx/internal/platform"
+	"github.com/yhagus/cx/internal/preferences"
 	"github.com/yhagus/cx/internal/privatefile"
 )
 
 const primary = "desktop"
-const defaults = `[dashboard]
-show_email = false
-warning_percent = 20
-critical_percent = 10
-
-[warmup]
-# cx start sends a short request to eligible standby accounts.
-model = "gpt-6.3-astra"
-reasoning_effort = "low"
-prompt = "Reply with OK."
-`
-
-type settings struct {
-	Warmup struct {
-		Model  string
-		Effort string `toml:"reasoning_effort"`
-		Prompt string
-	}
-
-	Dashboard struct {
-		ShowEmail bool `toml:"show_email"`
-		Warning   int  `toml:"warning_percent"`
-		Critical  int  `toml:"critical_percent"`
-	}
-}
 
 type state struct {
 	RemovedDesktop map[string]bool `json:",omitempty"`
@@ -52,8 +26,9 @@ type state struct {
 	Accounts       []account
 	root           string
 	project        string
+	desktopEffort  string
 	mcp            mcp.Config
-	prefs          settings
+	prefs          preferences.Config
 }
 
 var valid = regexp.MustCompile("^[a-z][a-z0-9_-]{0,31}$")
@@ -95,19 +70,9 @@ func load() (*state, error) {
 	if !seen[s.Selected] && (len(s.Accounts) != 0 || s.Selected != "") {
 		return nil, errors.New("missing selected profile")
 	}
-	if _, err = toml.Decode(defaults, &s.prefs); err != nil {
+	s.prefs, err = preferences.Load(root)
+	if err != nil {
 		return nil, err
-	}
-	if _, err = toml.DecodeFile(filepath.Join(root, "config.toml"), &s.prefs); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	w := s.prefs.Warmup
-	if strings.TrimSpace(w.Model) == "" || strings.TrimSpace(w.Prompt) == "" || !slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh"}, w.Effort) {
-		return nil, errors.New("warmup requires a model, prompt and valid reasoning_effort")
-	}
-	p := s.prefs.Dashboard
-	if p.Critical < 1 || p.Warning < p.Critical || p.Warning > 100 {
-		return nil, errors.New("expected 1 <= critical_percent <= warning_percent <= 100")
 	}
 	return s, nil
 }

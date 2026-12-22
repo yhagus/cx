@@ -85,7 +85,11 @@ Opening the dashboard refreshes quota unless the [background daemon](#background
 
 Each new profile has its own Codex home under `~/.cx/profiles/`. Codex manages sign-in and token renewal. A profile name is just a label. To check which account you signed in to, set `show_email = true` under `[dashboard]` and refresh. Keep it off in shared terminals and logs.
 
-Profiles use the same project directory. Before launching a secondary profile or switching to it during fallback, cx copies the entire desktop `~/.codex/config.toml` into the profile. This includes MCP server definitions, agent settings, hooks, plugins, model providers and **any secrets written directly in the file**. Keep tokens in environment variables when possible. The first time cx replaces a different config, it keeps the original as `config.toml.before-cx` in that profile. Set shared defaults in the desktop config. If you choose a different reasoning effort in a profile, cx keeps it across launches while the model stays the same. Match the desktop effort to follow its defaults again. Codex records hook decisions by file path, so you may need to review hooks once per profile. cx preserves the profile’s own `hooks.json` decisions across launches. Codex can ask again when a hook changes.
+Profiles use the same project directory. Before launching a secondary profile or switching to it during fallback, cx copies the entire desktop `~/.codex/config.toml` into the profile. This includes MCP server definitions, agent settings, hooks, plugins, model providers and **any secrets written directly in the file**. Keep tokens in environment variables when possible. The first time cx replaces a different config, it keeps the original as `config.toml.before-cx` in that profile. Set shared defaults in the desktop config.
+
+When you save a reasoning effort in a profile, cx applies it to subsequent launches and switches using the same model. If several profiles have changed since the last sync, the most recently modified config wins. Changing the desktop model or effort resets the shared default. cx records the last observed values in `~/.cx/reasoning-effort.json` and leaves the desktop config untouched. A one-turn effort override does not change the saved default.
+
+Codex records hook decisions by file path. When a secondary profile uses the same `hooks.json` file as the desktop, cx can reuse approval hashes from the desktop or another registered profile linked to that file. Existing local decisions take precedence. Codex checks the hashes and can ask again when a hook changes. Separate copies of the file require their own approval.
 
 cx links desktop instructions (`AGENTS.md` and `AGENTS.override.md`), skills, agents, rules, prompts and `hooks.json` into new and existing profiles. Edits to links affect the desktop files. Existing local entries take precedence. Windows may require permission to create symlinks. Codex sign-ins, connector grants and runtime databases remain separate. Some tools may require another sign-in or installation.
 
@@ -124,6 +128,25 @@ After confirmation, cx starts a new conversation with the note as its prompt. Au
 ## Automatic fallback (experimental)
 
 Every `cx` session starts with fallback enabled. Older `[fallback].enabled` and `[warmup].enabled` settings are ignored.
+
+Set the percentage of quota **remaining** in either the five-hour or weekly window.
+
+```sh
+cx fallback threshold      # Show the current value
+cx fallback threshold 10   # Switch at 10% remaining
+cx fallback threshold 0    # Wait until exhaustion
+```
+
+The command saves your choice in `~/.cx/config.toml` for new sessions. You can also edit the file directly. For example, `cx fallback threshold 10` writes this setting.
+
+```toml
+[fallback]
+threshold_percent = 10
+```
+
+Use a whole number from 0 through 80. Omitting the setting or using 0 keeps the existing behavior of waiting for exhaustion. With 10, cx looks for a distinct login with more than 10% left in every reported window. The threshold applies at launch and during supervised `cx` chats. Restart cx to pick up a change.
+
+During a chat, cx waits for a successful turn to finish before switching on a low quota reading. It resumes the same thread and waits for your next message. If no standby qualifies, the current account stays in use while it has quota. A long turn can still hit a hard usage limit, in which case the usual continuation behavior applies.
 
 Both groups share one fallback order. Moving a profile across a profile in the other group changes priority even when its displayed number stays the same.
 
@@ -191,18 +214,22 @@ The root `main.go` embeds the license notices and starts the CLI.
 - `internal/cli` handles commands, profiles, interactive prompts, and session supervision.
 - `internal/mcp` discovers project configuration, checks approval, and launches trusted stdio servers.
 - `internal/platform` handles file locking and process startup on Unix and Windows.
+- `internal/preferences` loads and validates cx preferences and updates the fallback threshold in `config.toml`.
 - `internal/privatefile` writes settings, account data, and trust markers through private temporary files.
+- `packaging/targets.cjs` maps the hosts listed in `package.json` to Go targets, binary filenames, and installer selectors. The npm launcher in `packaging/npm/` and the release build use the same mapping.
+- `scripts/build/` builds the binaries and fills the standalone templates in `packaging/installers/` with filenames and checksums.
+- `scripts/verify/` checks generated installers and runs the same CLI checks through native, npm, and Go installs. Its `testdata/` directory contains the Codex stub.
 
 Tests live alongside the code they exercise.
 
 ```sh
 go test -race ./...
 go vet ./...
-node build.cjs
-node verify.cjs
+node scripts/build/build.cjs
+node scripts/verify/verify.cjs
 ```
 
-The build writes binaries, installers, the npm tarball, and SHA-256 digests to `dist/`. On Unix, run `sh smoke.sh` for additional package manager checks. It requires curl, npm, Yarn Classic, pnpm, and Bun.
+The build writes binaries, installers, the npm tarball, and SHA-256 digests to `dist/`. On Unix, run `sh scripts/verify/smoke.sh` for additional package manager checks. It requires curl, npm, Yarn Classic, pnpm, and Bun.
 
 ### Verification limits
 

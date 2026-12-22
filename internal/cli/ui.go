@@ -169,7 +169,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 		}
 		fmt.Println("\ncx  /  accounts")
 		s.show(false)
-		if len(s.Accounts) > 0 && s.Accounts[s.index(s.Selected)].exhausted(time.Now()) {
+		if len(s.Accounts) > 0 && s.needsFallback(s.Accounts[s.index(s.Selected)], time.Now()) {
 			if next := s.firstAvailable(time.Now()); next != "" {
 				fmt.Println("First available in your list:", next)
 			} else {
@@ -211,7 +211,7 @@ func dashboard(ctx context.Context, in *bufio.Scanner) error {
 
 func (s *state) firstAvailable(now time.Time) string {
 	for _, a := range s.Accounts {
-		if a.Name != s.Selected && a.available(now) {
+		if a.Name != s.Selected && s.standby(a, now) {
 			return a.Name
 		}
 	}

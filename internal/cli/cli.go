@@ -8,22 +8,22 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/yhagus/cx/internal/mcp"
 	"github.com/yhagus/cx/internal/platform"
-	"github.com/yhagus/cx/internal/privatefile"
+	"github.com/yhagus/cx/internal/preferences"
 )
 
-const version = "1.6.0"
+const version = "1.7.0"
 
 const help = `cx ` + version + ` · Codex profiles
 
 cx                       Start Codex with automatic chat fallback across profiles
 cx resume [THREAD_ID]    Pick a thread from this directory in any profile, open it with an available profile
+cx fallback threshold [0-80]  Show or set the remaining quota percentage
 cx dashboard             Open the interactive account dashboard
 cx auth [NAME] [--desktop]  Sign in to a new profile
 cx delete --stale [--yes]  Recheck and delete invalid logins
@@ -62,6 +62,9 @@ func Run(args []string) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "help" || args[0] == "-h") {
 		fmt.Println(help)
 		return nil
+	}
+	if len(args) > 0 && args[0] == "fallback" {
+		return fallbackCommand(args[1:])
 	}
 	if len(args) > 0 && args[0] == "update" {
 		if len(args) > 2 || len(args) == 2 && args[1] != "--check" {
@@ -178,10 +181,7 @@ func Run(args []string) error {
 	case "watch":
 		return watch()
 	case "config":
-		path := filepath.Join(s.root, "config.toml")
-		if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			err = privatefile.Write(path, []byte(defaults))
-		}
+		path, err := preferences.Ensure(s.root)
 		if err != nil {
 			return err
 		}
@@ -204,7 +204,7 @@ func (s *state) launch(name string, args ...string) error {
 		return err
 	}
 	s.shareSettingsOrWarn(name)
-	return platform.Launch(path, append(s.mcp.Args, args...), append(s.environment(name), s.mcp.Env...))
+	return platform.Launch(path, append(s.chatArgs(name), args...), append(s.environment(name), s.mcp.Env...))
 }
 
 func (s *state) launchChat(name string, args ...string) error {

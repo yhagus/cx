@@ -1,19 +1,8 @@
 #!/bin/sh
 set -eu
-case "$(uname -s)" in
-  Darwin) os=darwin ;;
-  Linux) os=linux ;;
-  *) echo "Use install.ps1 on Windows" >&2; exit 1 ;;
-esac
-case "$(uname -m)" in
-  arm64|aarch64) arch=arm64 ;;
-  x86_64|amd64) arch=amd64 ;;
-  *) echo "Requires ARM64 or x86-64" >&2; exit 1 ;;
-esac
-asset=cx-$os-$arch
-case "$asset" in
-  # RELEASE_DIGESTS
-  *) echo "Use the installer from GitHub Releases" >&2; exit 1 ;;
+case "$(uname -s)-$(uname -m)" in
+  # RELEASE_TARGETS
+  *) echo "Unsupported platform or unbuilt installer. Use the installer from GitHub Releases." >&2; exit 1 ;;
 esac
 dest=${CX_BIN_DIR:-"$HOME/.local/bin"}
 mkdir -p "$dest"

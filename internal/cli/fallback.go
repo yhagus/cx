@@ -25,16 +25,27 @@ type threadResult struct {
 	ActivePermissionProfile       *struct{ ID string }
 }
 
+type fallbackReason string
+
+const (
+	stayConnected  fallbackReason = ""
+	quotaExhausted fallbackReason = "Usage exhausted."
+	reserveReached fallbackReason = "Fallback threshold reached."
+)
+
 type session struct {
-	init      []byte
-	pending   map[string]string
-	thread    threadInfo
-	settings  threadResult
-	attempted map[string]bool
+	threshold    int
+	init         []byte
+	pending      map[string]string
+	thread       threadInfo
+	settings     threadResult
+	attempted    map[string]bool
+	quota        limits
+	betweenTurns bool
 }
 
-func newSession() *session {
-	return &session{pending: map[string]string{}, attempted: map[string]bool{}}
+func newSession(threshold int) *session {
+	return &session{threshold: threshold, pending: map[string]string{}, attempted: map[string]bool{}}
 }
 
 func (c *session) observeRequest(data []byte) {
@@ -51,6 +62,7 @@ func (c *session) observeRequest(data []byte) {
 			ApprovalPolicy, SandboxPolicy                                json.RawMessage
 		}
 		if json.Unmarshal(m.Params, &turn) == nil && turn.ThreadID == c.thread.ID {
+			c.betweenTurns = false
 			clear(c.attempted)
 			if turn.Model != "" {
 				c.settings.Model = turn.Model
@@ -78,7 +90,43 @@ func (c *session) observeRequest(data []byte) {
 	c.pending[string(m.ID)] = m.Method
 }
 
-func (c *session) observeResponse(data []byte) bool {
+func (c *session) observeQuota(data json.RawMessage, full bool) {
+	var update struct {
+		RateLimits struct {
+			LimitID            string
+			Primary, Secondary *window
+		}
+	}
+	if json.Unmarshal(data, &update) != nil {
+		return
+	}
+	q := update.RateLimits
+	if q.LimitID != "" && q.LimitID != "codex" {
+		return
+	}
+	// Notifications can contain just one of the two quota windows.
+	if full || q.Primary != nil {
+		c.quota.Primary = q.Primary
+	}
+	if full || q.Secondary != nil {
+		c.quota.Secondary = q.Secondary
+	}
+}
+
+// Decide once per turn. A quota notification can arrive on either side of
+// completion, and only an interrupted turn needs a continuation message.
+func (c *session) observeResponse(data []byte) fallbackReason {
+	if c.recordResponse(data) {
+		return quotaExhausted
+	}
+	if c.betweenTurns && c.quota.atThreshold(time.Now(), c.threshold) {
+		c.betweenTurns = false
+		return reserveReached
+	}
+	return stayConnected
+}
+
+func (c *session) recordResponse(data []byte) bool {
 	var m message
 	if json.Unmarshal(data, &m) != nil {
 		return false
@@ -87,6 +135,9 @@ func (c *session) observeResponse(data []byte) bool {
 		id := string(m.ID)
 		method := c.pending[id]
 		delete(c.pending, id)
+		if method == "account/rateLimits/read" {
+			c.observeQuota(m.Result, true)
+		}
 		if method == "thread/start" || method == "thread/resume" {
 			var result threadResult
 			// Codex also starts ephemeral helper threads, for example to name the
@@ -95,12 +146,16 @@ func (c *session) observeResponse(data []byte) bool {
 			// terminal shows one chat at a time, and that is the one to carry over.
 			if json.Unmarshal(m.Result, &result) == nil && result.Thread.ID != "" && !result.Thread.Ephemeral {
 				if c.thread.ID != result.Thread.ID {
+					c.betweenTurns = false
 					clear(c.attempted)
 				}
 				c.thread = result.Thread
 				c.settings = result
 			}
 		}
+	}
+	if m.Method == "account/rateLimits/updated" {
+		c.observeQuota(m.Params, false)
 	}
 	if m.Method == "thread/settings/updated" {
 		var update struct {
@@ -122,8 +177,12 @@ func (c *session) observeResponse(data []byte) bool {
 			Error  struct{ CodexErrorInfo json.RawMessage }
 		}
 	}
-	return json.Unmarshal(m.Params, &event) == nil && event.ThreadID != "" && event.ThreadID == c.thread.ID &&
-		event.Turn.Status == "failed" && string(event.Turn.Error.CodexErrorInfo) == `"usageLimitExceeded"`
+	if json.Unmarshal(m.Params, &event) != nil || event.ThreadID == "" || event.ThreadID != c.thread.ID {
+		return false
+	}
+	// Quota notifications can arrive just after the completed turn.
+	c.betweenTurns = event.Turn.Status == "completed"
+	return event.Turn.Status == "failed" && string(event.Turn.Error.CodexErrorInfo) == `"usageLimitExceeded"`
 }
 
 var rolloutName = regexp.MustCompile(`^[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[0-9T:-]+-([0-9a-f-]{36})\.jsonl$`)
@@ -236,7 +295,7 @@ func (c *session) fallback(ctx context.Context, s *state, active string) (*backe
 		}
 		row, email, err := current.probe(ctx, a.Name)
 		key := strings.ToLower(email)
-		if err != nil || key == "" || c.attempted[key] || !row.available(time.Now()) {
+		if err != nil || key == "" || c.attempted[key] || !s.standby(row, time.Now()) {
 			continue
 		}
 		c.attempted[key] = true
@@ -260,6 +319,7 @@ func (c *session) fallback(ctx context.Context, s *state, active string) (*backe
 		cancel()
 		if err == nil {
 			c.thread = t
+			c.quota = limits{}
 			return b, a.Name, nil
 		}
 		b.stop()

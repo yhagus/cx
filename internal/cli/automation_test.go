@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/yhagus/cx/internal/privatefile"
 )
 
@@ -108,6 +110,17 @@ func fakeServer() {
 			reply(`{"id":%s,"result":{}}`, req.ID)
 			if strings.Contains(string(req.Params), `"helper"`) {
 				reply(`{"method":"turn/completed","params":{"threadId":"helper","turn":{"status":"completed"}}}`)
+			} else if name == ".codex" && os.Getenv("CX_TEST_EARLY") != "" {
+				quota := func() {
+					reply(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"usedPercent":90,"windowDurationMins":10080,"resetsAt":%d}}}}`, time.Now().Unix()+1000)
+				}
+				if os.Getenv("CX_TEST_EARLY") == "before" {
+					quota()
+				}
+				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"completed"}}}`, testThread)
+				if os.Getenv("CX_TEST_EARLY") == "after" {
+					quota()
+				}
 			} else if name == ".codex" {
 				reply(`{"method":"thread/settings/updated","params":{"threadId":%q,"threadSettings":{"effort":"high"}}}`, testThread)
 				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`, testThread)
@@ -288,28 +301,28 @@ func TestContinuousFallback(t *testing.T) {
 }
 
 func TestOnlyTerminalUsageTriggers(t *testing.T) {
-	c := newSession()
+	c := newSession(0)
 	c.thread.ID = "chat"
 	for _, info := range []string{"rateLimitExceeded", "serverOverloaded", "usageLimitExceeded"} {
 		got := c.observeResponse([]byte(fmt.Sprintf(`{"method":"turn/completed","params":{"threadId":"chat","turn":{"status":"failed","error":{"codexErrorInfo":%q}}}}`, info)))
-		if got != (info == "usageLimitExceeded") {
+		if (got == quotaExhausted) != (info == "usageLimitExceeded") {
 			t.Error(info)
 		}
 	}
 }
 
 func TestLaterChatReplacesEarlierOne(t *testing.T) {
-	c := newSession()
+	c := newSession(0)
 	for i, id := range []string{"first", "second"} {
 		req := fmt.Sprintf("s%d", i)
 		c.observeRequest(packet(req, "thread/start", nil))
 		c.observeResponse([]byte(fmt.Sprintf(`{"id":%q,"result":{"thread":{"id":%q}}}`, req, id)))
 	}
 	failed := `{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`
-	if c.observeResponse([]byte(fmt.Sprintf(failed, "first"))) {
+	if c.observeResponse([]byte(fmt.Sprintf(failed, "first"))) != stayConnected {
 		t.Error("earlier chat triggered fallback")
 	}
-	if !c.observeResponse([]byte(fmt.Sprintf(failed, "second"))) {
+	if c.observeResponse([]byte(fmt.Sprintf(failed, "second"))) != quotaExhausted {
 		t.Error("current chat did not trigger fallback")
 	}
 	if len(c.pending) != 0 || c.thread.ID != "second" {
@@ -443,11 +456,159 @@ func TestRefreshOverlapsQuotaReads(t *testing.T) {
 }
 
 func TestFallbackEffortFollowsActiveThread(t *testing.T) {
-	s := newSession()
+	s := newSession(0)
 	s.thread.ID = testThread
 	s.observeRequest(packet("turn", "turn/start", map[string]string{"threadId": testThread, "effort": "xhigh"}))
 	s.observeResponse([]byte(`{"method":"thread/settings/updated","params":{"threadId":"helper","threadSettings":{"effort":"medium"}}}`))
 	if s.settings.ReasoningEffort != "xhigh" {
 		t.Fatal("helper changed the active thread's effort")
+	}
+}
+
+func TestThresholdLaunch(t *testing.T) {
+	now := time.Now()
+	row := func(name string, short, weekly float64) account {
+		return account{Name: name, LoginHash: name, Checked: now.Unix(), Limits: limits{
+			Primary:   &window{Used: short, Minutes: 300, Reset: now.Unix() + 600},
+			Secondary: &window{Used: weekly, Minutes: 10080, Reset: now.Unix() + 3600},
+		}}
+	}
+	s := state{Selected: "one", Accounts: []account{row("one", 20, 90), row("two", 91, 5), row("three", 89.9, 0)}}
+	if got := s.launchProfile(now); got != "one" {
+		t.Fatal(got)
+	}
+	s.prefs.Fallback.Threshold = 10
+	if got := s.launchProfile(now); got != "three" {
+		t.Fatal(got)
+	}
+	s.Accounts[0].Limits.Secondary.Reset = now.Unix()
+	if got := s.launchProfile(now); got != "one" {
+		t.Fatal(got)
+	}
+}
+
+func TestProactiveFallback(t *testing.T) {
+	for _, when := range []string{"before", "after"} {
+		t.Run(when, func(t *testing.T) {
+			t.Setenv("CX_TEST_EARLY", when)
+			testProactiveFallback(t)
+		})
+	}
+}
+
+func testProactiveFallback(t *testing.T) {
+	s := automationHome(t)
+	s.prefs.Fallback.Threshold = 10
+	for path, body := range map[string]string{
+		filepath.Join(s.profile(primary), "config.toml"): "model = 'mock'\nmodel_reasoning_effort = 'medium'\n",
+		filepath.Join(s.profile(primary), "hooks.json"):  "{}",
+	} {
+		if err := privatefile.Write(path, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.shareSettings("duplicate"); err != nil {
+		t.Fatal(err)
+	}
+	hookKey := func(name string) string { return filepath.Join(s.profile(name), "hooks.json") + ":pre_tool_use:0:0" }
+	saved := "model = 'mock'\nmodel_reasoning_effort = 'high'\n[hooks.state.'" + hookKey("duplicate") + "']\ntrusted_hash = 'approved'\n"
+	if err := privatefile.Write(filepath.Join(s.profile("duplicate"), "config.toml"), []byte(saved)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	f := fakeTerminal{ctx, make(chan []byte, 8), make(chan []byte, 30)}
+	var active atomic.Value
+	active.Store(primary)
+	done := make(chan error, 1)
+	go func() { done <- s.bridge(ctx, f, &active) }()
+	f.requests <- packet("a", "initialize", nil)
+	f.requests <- []byte(`{"method":"initialized"}`)
+	f.requests <- packet("b", "thread/start", nil)
+	f.requests <- packet("c", "turn/start", map[string]string{"threadId": testThread})
+	completed := false
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("threshold switch timed out")
+		case err := <-done:
+			t.Fatalf("connection closed: %v", err)
+		case line := <-f.replies:
+			if strings.Contains(string(line), `"status":"completed"`) {
+				completed = true
+			}
+			if strings.Contains(string(line), "Continuing this chat with spare") {
+				if !completed || active.Load() != "spare" {
+					t.Fatal("switched before completion")
+				}
+				f.requests <- packet("check", "account/read", nil)
+			}
+			if strings.Contains(string(line), `"id":"check"`) {
+				cancel()
+				<-done
+				if _, err := os.Stat(filepath.Join(s.profile("spare"), "continue.json")); !os.IsNotExist(err) {
+					t.Fatal("replayed a successful turn")
+				}
+				t.Chdir(t.TempDir())
+				fresh, err := load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := fresh.shareSettings("spare"); err != nil {
+					t.Fatal(err)
+				}
+				for _, file := range []string{"startup.toml", "config.toml"} {
+					var cfg profileSettings
+					if _, err := toml.DecodeFile(filepath.Join(s.profile("spare"), file), &cfg); err != nil {
+						t.Fatal(err)
+					}
+					if cfg.Effort != "high" {
+						t.Errorf("%s lost saved effort", file)
+					}
+					if runtime.GOOS != "windows" && cfg.Hooks.State[hookKey("spare")]["trusted_hash"] != "approved" {
+						t.Errorf("%s lost hook approval", file)
+					}
+				}
+				return
+			}
+		}
+	}
+}
+
+func TestThresholdQuotaUpdates(t *testing.T) {
+	s := newSession(10)
+	s.thread.ID = "chat"
+	s.observeRequest(packet("quota", "account/rateLimits/read", nil))
+	reset := time.Now().Unix() + 600
+	events := []string{
+		fmt.Sprintf(`{"id":"quota","result":{"rateLimits":{"primary":{"usedPercent":90,"windowDurationMins":300,"resetsAt":%d}}}}`, reset),
+		fmt.Sprintf(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":null,"secondary":{"usedPercent":50,"windowDurationMins":10080,"resetsAt":%d}}}}`, reset),
+		`{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"other","primary":{"usedPercent":0}}}}`,
+		`{"method":"turn/completed","params":{"threadId":"helper","turn":{"status":"completed"}}}`,
+	}
+	for _, event := range events {
+		if got := s.observeResponse([]byte(event)); got != stayConnected {
+			t.Fatalf("premature fallback on %s", event)
+		}
+	}
+	if got := s.observeResponse([]byte(`{"method":"turn/completed","params":{"threadId":"chat","turn":{"status":"completed"}}}`)); got != reserveReached {
+		t.Fatal("lost quota reading after sparse update")
+	}
+	if got := s.observeResponse([]byte(events[1])); got != stayConnected {
+		t.Fatal("repeated switch for one turn")
+	}
+}
+
+func TestNoStandbyAboveThreshold(t *testing.T) {
+	s := automationHome(t)
+	s.prefs.Fallback.Threshold = 80
+	now := time.Now()
+	for i := range s.Accounts {
+		a := &s.Accounts[i]
+		a.Checked = now.Unix()
+		a.Limits.Primary = &window{Minutes: 300, Reset: now.Unix() + 600, Used: 20}
+	}
+	if got, err := s.chooseLaunchProfile(t.Context()); err != nil || got != s.Selected {
+		t.Fatal(got, err)
 	}
 }

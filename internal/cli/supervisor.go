@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -23,11 +24,11 @@ func (s *state) launchProfile(now time.Time) string {
 		return s.Selected
 	}
 	selected := s.Accounts[i]
-	if !selected.exhausted(now) {
+	if !s.needsFallback(selected, now) {
 		return s.Selected
 	}
 	for _, a := range s.Accounts {
-		if a.LoginHash != "" && a.LoginHash != selected.LoginHash && a.available(now) {
+		if a.LoginHash != "" && a.LoginHash != selected.LoginHash && s.standby(a, now) {
 			return a.Name
 		}
 	}
@@ -36,6 +37,15 @@ func (s *state) launchProfile(now time.Time) string {
 
 func (s *state) chooseLaunchProfile(ctx context.Context) (string, error) {
 	now := time.Now()
+	if i := s.index(s.Selected); i >= 0 && s.prefs.Fallback.Threshold > 0 && len(s.Accounts) > 1 {
+		a := s.Accounts[i]
+		if !a.exhausted(now) && (a.quotaExpired(now) || len(a.windows()) == 0) {
+			if row, _, err := s.probe(ctx, a.Name); err == nil {
+				s.Accounts[i] = row
+				now = time.Now()
+			}
+		}
+	}
 	if name := s.launchProfile(now); name != "" {
 		return name, nil
 	}
@@ -44,13 +54,16 @@ func (s *state) chooseLaunchProfile(ctx context.Context) (string, error) {
 	defer spinner("Checking standby profiles")()
 	selected := s.Accounts[s.index(s.Selected)]
 	for _, a := range s.Accounts {
-		if a.Name == selected.Name || a.exhausted(now) || (a.LoginHash != "" && a.LoginHash == selected.LoginHash) {
+		if a.Name == selected.Name || s.needsFallback(a, now) || (a.LoginHash != "" && a.LoginHash == selected.LoginHash) {
 			continue
 		}
 		row, _, err := s.probe(ctx, a.Name)
-		if err == nil && row.LoginHash != "" && row.LoginHash != selected.LoginHash && row.available(time.Now()) {
+		if err == nil && row.LoginHash != "" && row.LoginHash != selected.LoginHash && s.standby(row, time.Now()) {
 			return row.Name, nil
 		}
+	}
+	if !selected.exhausted(now) {
+		return selected.Name, nil
 	}
 	return "", fmt.Errorf("%s is out of quota and no other login has verified availability. Run cx quota to refresh", s.Selected)
 }
@@ -150,8 +163,15 @@ type backend struct {
 	stop   context.CancelFunc
 }
 
+func (s *state) chatArgs(name string) []string {
+	if name == primary && s.desktopEffort != "" {
+		return append(slices.Clone(s.mcp.Args), "-c", fmt.Sprintf("model_reasoning_effort=%q", s.desktopEffort))
+	}
+	return s.mcp.Args
+}
+
 func (s *state) chatServer(ctx context.Context, name string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "codex", append([]string{"app-server"}, s.mcp.Args...)...)
+	cmd := exec.CommandContext(ctx, "codex", append([]string{"app-server"}, s.chatArgs(name)...)...)
 	cmd.Env = append(s.environment(name), s.mcp.Env...)
 	cmd.Dir = s.project
 	return cmd
@@ -272,7 +292,7 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 		return err
 	}
 	defer func() { b.stop() }()
-	session := newSession()
+	session := newSession(s.prefs.Fallback.Threshold)
 	continuing := false
 	warn := func(text string) error {
 		s.report(active.Load().(string), text)
@@ -281,6 +301,7 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 	// Set while an exhausted chat waits for outstanding requests, such as the
 	// terminal's periodic quota reads, to finish before switching profiles.
 	var draining <-chan time.Time
+	var reason fallbackReason
 	switchProfile := func() error {
 		draining = nil
 		next, name, err := session.fallback(ctx, s, active.Load().(string))
@@ -292,6 +313,9 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 		active.Store(name)
 		if err := warn("Continuing this chat with " + name); err != nil {
 			return err
+		}
+		if reason != quotaExhausted {
+			return nil
 		}
 		continuing = true
 		return b.send(session.continuation())
@@ -331,12 +355,13 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 					continue
 				}
 			}
-			exhausted := session.observeResponse(line)
+			trigger := session.observeResponse(line)
 			if err := conn.WriteMessage(websocket.TextMessage, line); err != nil {
 				return err
 			}
-			if exhausted && draining == nil {
-				if err := warn("Usage exhausted. Checking standby profiles…"); err != nil {
+			if trigger != stayConnected && draining == nil {
+				reason = trigger
+				if err := warn(string(reason) + " Checking standby profiles…"); err != nil {
 					return err
 				}
 				draining = time.After(10 * time.Second)

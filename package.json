@@ -1,11 +1,11 @@
 {
   "name": "cx-codex",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "repository": {"type": "git", "url": "git+https://github.com/yhagus/cx.git"},
   "license": "MIT-0",
   "description": "Native terminal companion for Codex on macOS, Linux and Windows",
   "os": ["darwin", "linux", "win32"],
   "cpu": ["arm64", "x64"],
-  "bin": {"cx": "cx.cjs"},
-  "files": ["cx.cjs", "bin/cx-*", "THIRD_PARTY_LICENSE"]
+  "bin": {"cx": "packaging/npm/cx.cjs"},
+  "files": ["packaging/npm/cx.cjs", "packaging/targets.cjs", "bin/cx-*", "THIRD_PARTY_LICENSE"]
 }

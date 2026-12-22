@@ -77,6 +77,28 @@ func (a account) available(t time.Time) bool {
 	return !a.exhausted(t) && len(a.windows()) > 0 && !a.quotaExpired(t)
 }
 
+// A reserve is a preference. Only actual exhaustion blocks a launch
+// when there is no suitable standby.
+func (l limits) atThreshold(now time.Time, threshold int) bool {
+	if threshold == 0 {
+		return false
+	}
+	for _, w := range []*window{l.Primary, l.Secondary} {
+		if w != nil && w.Minutes > 0 && w.Reset > now.Unix() && w.Used >= float64(100-threshold) && w.Used <= 100 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *state) needsFallback(a account, now time.Time) bool {
+	return a.exhausted(now) || a.recent(now) && a.Limits.atThreshold(now, s.prefs.Fallback.Threshold)
+}
+
+func (s *state) standby(a account, now time.Time) bool {
+	return a.available(now) && !a.Limits.atThreshold(now, s.prefs.Fallback.Threshold)
+}
+
 type rpc struct {
 	in  io.Writer
 	out *bufio.Scanner

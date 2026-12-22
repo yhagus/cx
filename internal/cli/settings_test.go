@@ -221,3 +221,111 @@ func TestInheritedEffortFollowsDesktop(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSharedPreferencesAcrossProfiles(t *testing.T) {
+	desktop := "model = 'a'\nmodel_reasoning_effort = 'medium'\n"
+	s, path := withProfiles(t, desktop, "")
+	if err := privatefile.Write(filepath.Join(s.profile(primary), "hooks.json"), []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	shareAndRead(t, s, path)
+	if err := edit("add", "spare"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(name string) string { return filepath.Join(s.profile(name), "hooks.json") + ":pre_tool_use:0:0" }
+	write := func(path, body string) {
+		t.Helper()
+		if err := privatefile.Write(path, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(path, "model = 'a'\nmodel_reasoning_effort = 'high'\n["+toml.Key{"hooks", "state", key("work")}.String()+"]\ntrusted_hash = 'approved'\ntrusted_content_hash = 'content'\n")
+	spare := filepath.Join(s.profile("spare"), "config.toml")
+	for range 2 {
+		if err := s.shareSettings("spare"); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Effort string `toml:"model_reasoning_effort"`
+			Hooks  struct{ State map[string]map[string]any }
+		}
+		if _, err := toml.DecodeFile(spare, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Effort != "high" {
+			t.Errorf("fresh launch effort %q", got.Effort)
+		}
+		if runtime.GOOS != "windows" {
+			approval := got.Hooks.State[key("spare")]
+			if approval["trusted_hash"] != "approved" || approval["trusted_content_hash"] != "content" {
+				t.Error("lost shared approval")
+			}
+		}
+	}
+	write(spare, desktop)
+	if got, _ := shareAndRead(t, s, path); got["model_reasoning_effort"] != "medium" {
+		t.Fatal("could not return to desktop effort")
+	}
+}
+
+func TestSharedHookRequiresSameFileAndRespectsLocalDecision(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks may require extra privileges")
+	}
+	for _, test := range []string{"linked", "different", "disabled"} {
+		t.Run(test, func(t *testing.T) {
+			s, path := withProfiles(t, "", "")
+			src := filepath.Join(s.profile(primary), "hooks.json")
+			dst := filepath.Join(s.profile("work"), "hooks.json")
+			entry := func(file string) string {
+				return "[" + toml.Key{"hooks", "state", file + ":pre_tool_use:0:0"}.String() + "]\n"
+			}
+			files := map[string]string{src: "{}", filepath.Join(s.profile(primary), "config.toml"): entry(src) + "trusted_hash = 'approved'\n"}
+			if test == "different" {
+				files[dst] = "{}"
+			}
+			if test == "disabled" {
+				files[path] = entry(dst) + "enabled = false\n"
+			}
+			for file, body := range files {
+				if err := privatefile.Write(file, []byte(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, _ := shareAndRead(t, s, path)
+			states := got["hooks"].(map[string]any)["state"].(map[string]any)
+			local, _ := states[dst+":pre_tool_use:0:0"].(map[string]any)
+			if (local["trusted_hash"] == "approved") != (test == "linked") {
+				t.Fatal(local)
+			}
+			if test == "disabled" && local["enabled"] != false {
+				t.Fatal(local)
+			}
+		})
+	}
+}
+
+func TestDesktopLaunchUsesSharedEffortWithoutRewritingDesktop(t *testing.T) {
+	const desktop = "model = 'a'\nmodel_reasoning_effort = 'medium'\n"
+	s, path := withProfiles(t, desktop, "model = 'a'\nmodel_reasoning_effort = 'high'\n")
+	if err := s.shareSettings(primary); err != nil {
+		t.Fatal(err)
+	}
+	if args := s.chatArgs(primary); len(args) != 2 || args[1] != `model_reasoning_effort="high"` {
+		t.Fatal(args)
+	}
+	file := filepath.Join(s.profile(primary), "config.toml")
+	if data, err := os.ReadFile(file); err != nil || string(data) != desktop {
+		t.Fatal("desktop changed")
+	}
+	if err := privatefile.Write(file, []byte("model = 'b'\nmodel_reasoning_effort = 'low'\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := shareAndRead(t, s, path); got["model_reasoning_effort"] != "low" {
+		t.Fatal("carried an override across models")
+	}
+}

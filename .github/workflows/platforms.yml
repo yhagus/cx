@@ -32,7 +32,7 @@ jobs:
       - run: go vet ./...
       - run: go test -v ./...
       - if: ${{ !inputs.published }}
-        run: node build.cjs
-      - run: node verify.cjs
+        run: node scripts/build/build.cjs
+      - run: node scripts/verify/verify.cjs
         env:
           PUBLIC_RELEASE: ${{ inputs.published }}

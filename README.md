@@ -6,7 +6,7 @@ Switch between Codex accounts without signing out. Works on macOS, Linux, and Wi
 
 - **Profiles** — Keep separate logins and reuse your desktop settings, skills, and agents.
 - **Quota dashboard** — Compare remaining quota and reset times across accounts with `cx dashboard`.
-- **[Automatic fallback](docs/guide.md#automatic-fallback-experimental) (experimental)** — When you hit a usage limit, cx tries to continue the same chat on the next available account.
+- **[Automatic fallback](docs/guide.md#automatic-fallback-experimental) (experimental)** — Continue the same chat on another account when you hit a usage limit, or set a remaining-quota threshold (0–80%) to switch between turns.
 - **[Resume or hand off](docs/guide.md#continue-work)** — Reopen a thread from any profile in the current directory, or start a new chat with just a summary.
 - **[Project MCP servers](docs/guide.md#project-mcp-servers)** — Load servers from `.mcp.json` after reviewing and approving the file.
 - **[Background warm-up](docs/guide.md#background-daemon)** — Optionally refresh quota and warm up standby accounts with `cx start`. Warm-up consumes quota.
@@ -48,6 +48,8 @@ cx delete --stale       # Recheck invalid logins and preview permanent deletion
 cx use desktop          # Switch back to your original login
 cx up work              # Raise fallback priority one position
 cx down work            # Lower it one position
+cx fallback threshold   # Show the remaining-quota threshold
+cx fallback threshold 10 # Switch at 10% remaining
 
 # Quota
 cx dashboard            # Compare accounts interactively
