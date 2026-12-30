@@ -137,7 +137,14 @@ func (r rpc) call(id int, method string, params any, result any) error {
 	return io.ErrUnexpectedEOF
 }
 
-func (s *state) readQuota(ctx context.Context, name string, renew bool) (limits, string, error) {
+type accountDetails struct {
+	Account          *struct{ Email, PlanType, Type string }
+	WorkspaceRouting struct{ ChatGPTAccountID string }
+}
+
+// Use a short-lived managed server for the profile. Codex owns credential
+// storage and renewal, including when credentials are in the OS keychain.
+func (s *state) withAccount(ctx context.Context, name string, renew bool, use func(rpc, accountDetails) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "codex", "app-server")
@@ -145,43 +152,50 @@ func (s *state) readQuota(ctx context.Context, name string, renew bool) (limits,
 	cmd.Dir = s.profile(name)
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return limits{}, "", err
+		return err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return limits{}, "", err
+		return err
 	}
 	if err = cmd.Start(); err != nil {
-		return limits{}, "", err
+		return err
 	}
 	defer func() { in.Close(); cancel(); _ = cmd.Wait() }()
 	r := rpc{in, bufio.NewScanner(out)}
 	r.out.Buffer(nil, 2<<20)
 	var init json.RawMessage
 	if err = r.call(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "cx", "version": version}}, &init); err != nil {
-		return limits{}, "", err
+		return err
 	}
 	if _, err = fmt.Fprintln(in, `{"method":"initialized"}`); err != nil {
-		return limits{}, "", err
+		return err
 	}
-	var user struct {
-		Account *struct{ Email, PlanType, Type string }
-	}
+	var user accountDetails
 	if err = r.call(2, "account/read", map[string]bool{"refreshToken": renew}, &user); err != nil {
-		return limits{}, "", err
+		return err
 	}
 	if user.Account == nil || user.Account.Type != "chatgpt" {
-		return limits{}, "", errors.New("ChatGPT sign-in required")
+		return errors.New("ChatGPT sign-in required")
 	}
+	return use(r, user)
+}
+
+func (s *state) readQuota(ctx context.Context, name string, renew bool) (limits, string, error) {
+	var email string
 	var q struct{ RateLimits limits }
-	if err = r.call(3, "account/rateLimits/read", nil, &q); err != nil {
-		return limits{}, user.Account.Email, err
-	}
-	if q.RateLimits.Primary == nil && q.RateLimits.Secondary == nil {
-		return limits{}, user.Account.Email, errors.New("no quota windows reported")
-	}
-	q.RateLimits.Plan = user.Account.PlanType
-	return q.RateLimits, user.Account.Email, nil
+	err := s.withAccount(ctx, name, renew, func(r rpc, user accountDetails) error {
+		email = user.Account.Email
+		if err := r.call(3, "account/rateLimits/read", nil, &q); err != nil {
+			return err
+		}
+		if q.RateLimits.Primary == nil && q.RateLimits.Secondary == nil {
+			return errors.New("no quota windows reported")
+		}
+		q.RateLimits.Plan = user.Account.PlanType
+		return nil
+	})
+	return q.RateLimits, email, err
 }
 
 func (s *state) probe(ctx context.Context, name string) (account, string, error) {

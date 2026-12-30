@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -158,9 +159,11 @@ func (s *state) supervise() error {
 }
 
 type backend struct {
-	input  io.WriteCloser
-	output chan []byte
-	stop   context.CancelFunc
+	profile  string // Physical CODEX_HOME stays fixed across live login changes.
+	external *liveIdentity
+	input    io.WriteCloser
+	output   chan []byte
+	stop     context.CancelFunc
 }
 
 func (s *state) chatArgs(name string) []string {
@@ -197,7 +200,7 @@ func (s *state) startServer(parent context.Context, name string) (*backend, erro
 		out.Close()
 		return nil, err
 	}
-	b := &backend{in, make(chan []byte, 32), cancel}
+	b := &backend{profile: name, input: in, output: make(chan []byte, 32), stop: cancel}
 	go func() {
 		defer close(b.output)
 		defer cmd.Wait()
@@ -229,6 +232,10 @@ type message struct {
 }
 
 func (b *backend) request(ctx context.Context, data []byte) (json.RawMessage, error) {
+	return b.exchange(ctx, data, nil)
+}
+
+func (b *backend) exchange(ctx context.Context, data []byte, notify func([]byte) error) (json.RawMessage, error) {
 	var req message
 	if err := json.Unmarshal(data, &req); err != nil {
 		return nil, err
@@ -249,6 +256,11 @@ func (b *backend) request(ctx context.Context, data []byte) (json.RawMessage, er
 				return nil, err
 			}
 			if len(msg.ID) == 0 {
+				if notify != nil {
+					if err := notify(line); err != nil {
+						return nil, err
+					}
+				}
 				continue
 			}
 			if msg.Method != "" || string(msg.ID) != string(req.ID) || len(msg.Result) == 0 {
@@ -302,14 +314,21 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 	// terminal's periodic quota reads, to finish before switching profiles.
 	var draining <-chan time.Time
 	var reason fallbackReason
+	notify := func(line []byte) error { return conn.WriteMessage(websocket.TextMessage, line) }
 	switchProfile := func() error {
 		draining = nil
-		next, name, err := session.fallback(ctx, s, active.Load().(string))
+		next, name, err := session.fallback(ctx, s, active.Load().(string), b, notify)
 		if err != nil {
+			if errors.Is(err, errLoginUnknown) {
+				_ = warn(err.Error())
+				return err
+			}
 			return warn(err.Error())
 		}
-		b.stop()
-		b = next
+		if next != b {
+			b.stop()
+			b = next
+		}
 		active.Store(name)
 		if err := warn("Continuing this chat with " + name); err != nil {
 			return err
@@ -321,7 +340,7 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 		return b.send(session.continuation())
 	}
 	for {
-		// Hold new terminal messages until the switch, so they reach the next server.
+		// Hold new terminal messages until the selected login is ready.
 		input := client
 		if draining != nil {
 			input = nil
@@ -335,7 +354,19 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 			}
 			continue
 		case data := <-input:
-			session.observeRequest(data)
+			var req message
+			if err := json.Unmarshal(data, &req); err != nil {
+				return err
+			}
+			if b.external != nil && changesLogin(req.Method) {
+				if err := conn.WriteJSON(map[string]any{"id": req.ID, "error": map[string]any{
+					"code": -32600, "message": "cx: manage sign-ins outside this chat after a live switch",
+				}}); err != nil {
+					return err
+				}
+				continue
+			}
+			session.recordRequest(req, data)
 			if err := b.send(data); err != nil {
 				return err
 			}
@@ -343,20 +374,27 @@ func (s *state) bridge(parent context.Context, conn terminalConnection, active *
 			if !ok {
 				return io.ErrUnexpectedEOF
 			}
-			if continuing {
-				var response message
-				if json.Unmarshal(line, &response) == nil && string(response.ID) == `"cx-continue"` {
-					continuing = false
-					if len(response.Result) == 0 {
-						if err := warn("Chat resumed, but automatic continuation failed. Send a message to continue."); err != nil {
-							return err
-						}
-					}
-					continue
-				}
+			var response message
+			if err := json.Unmarshal(line, &response); err != nil {
+				return err
 			}
-			trigger := session.observeResponse(line)
-			if err := conn.WriteMessage(websocket.TextMessage, line); err != nil {
+			if b.external != nil && response.Method == refreshMethod && len(response.ID) != 0 {
+				if err := b.refreshLogin(ctx, active.Load().(string), response); err != nil {
+					return err
+				}
+				continue
+			}
+			if continuing && response.Method == "" && string(response.ID) == `"cx-continue"` {
+				continuing = false
+				if len(response.Result) == 0 {
+					if err := warn("Chat resumed, but automatic continuation failed. Send a message to continue."); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			trigger := session.observeMessage(response)
+			if err := notify(line); err != nil {
 				return err
 			}
 			if trigger != stayConnected && draining == nil {

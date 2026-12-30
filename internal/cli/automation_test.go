@@ -28,6 +28,8 @@ func sessionPath(home string) string {
 func fakeServer() {
 	home := os.Getenv("CODEX_HOME")
 	name := filepath.Base(home)
+	live := os.Getenv("CX_TEST_LIVE")
+	renewed := false
 	startupConfig, _ := os.ReadFile(filepath.Join(home, "config.toml"))
 	path := sessionPath(home)
 	var out sync.Mutex
@@ -52,17 +54,71 @@ func fakeServer() {
 				reply(`{"id":%s,"result":{}}`, id)
 			}(req.ID)
 			continue
+		case "thread/loaded/list":
+			ids := []string{testThread}
+			if live == "multiple" {
+				ids = append(ids, "other")
+			}
+			result = map[string]any{"data": ids}
+		case "getAuthStatus":
+			token := "private-" + name
+			if renewed {
+				token += "-renewed"
+			}
+			result = map[string]string{"authMethod": "chatgpt", "authToken": token}
+		case "account/login/start":
+			var login struct {
+				Type string
+				authTokens
+			}
+			if json.Unmarshal(req.Params, &login) != nil || login.Type != "chatgptAuthTokens" || login.AccountID == "" || login.AccessToken != "private-"+login.AccountID {
+				os.Exit(8)
+			}
+			_ = os.WriteFile(filepath.Join(home, "live-"+login.AccountID), nil, 0600)
+			if live == "rejected" {
+				reply(`{"id":%s,"error":{"code":-1,"message":%q}}`, req.ID, login.AccessToken)
+				continue
+			}
+			name = login.AccountID
+			reply(`{"method":"account/updated","params":{"authMode":"chatgptAuthTokens"}}`)
+			result = map[string]string{"type": login.Type}
+		case "":
+			if string(req.ID) != "42" {
+				os.Exit(9)
+			}
+			var refreshed authTokens
+			if live == "wrong-workspace" || live == "changed-login" {
+				if !strings.Contains(scanner.Text(), `"error"`) || len(req.Result) != 0 {
+					os.Exit(10)
+				}
+			} else if json.Unmarshal(req.Result, &refreshed) != nil || refreshed.AccountID != name || refreshed.AccessToken != "private-"+name+"-renewed" {
+				os.Exit(11)
+			}
+			reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"completed"}}}`, testThread)
+			continue
 		case "account/read":
 			if strings.Contains(string(req.Params), `"refreshToken":true`) {
+				renewed = true
 				if err := os.WriteFile(filepath.Join(home, "renewed"), nil, 0600); err != nil {
 					os.Exit(5)
 				}
 			}
 			email := name + "@example.org"
+			if renewed && live == "changed-login" {
+				email = "changed@example.org"
+			}
 			if name == "duplicate" {
 				email = ".codex@example.org"
 			}
-			result = map[string]any{"account": map[string]string{"email": email, "type": "chatgpt"}}
+			info := map[string]any{"account": map[string]string{"email": email, "type": "chatgpt"}}
+			if live != "" {
+				workspace := name
+				if (live == "mismatch" || live == "unverified") && name != filepath.Base(home) {
+					workspace = "unexpected"
+				}
+				info["workspaceRouting"] = map[string]string{"chatgptAccountId": workspace}
+			}
+			result = info
 		case "account/rateLimits/read":
 			if marker := os.Getenv("CX_TEST_QUOTA_MARKER"); marker != "" {
 				if name == ".codex" {
@@ -100,7 +156,7 @@ func fakeServer() {
 				_ = os.WriteFile(filepath.Join(home, "startup.toml"), startupConfig, 0600)
 				_ = os.WriteFile(filepath.Join(home, "resume.json"), req.Params, 0600)
 				data, _ := os.ReadFile(path)
-				if name == "broken" || string(data) != "test history" || !strings.Contains(string(req.Params), testThread) {
+				if name == "broken" || live == "unverified" || string(data) != "test history" || !strings.Contains(string(req.Params), testThread) {
 					reply(`{"id":%s,"error":{"code":-1}}`, req.ID)
 					continue
 				}
@@ -121,11 +177,19 @@ func fakeServer() {
 				if os.Getenv("CX_TEST_EARLY") == "after" {
 					quota()
 				}
-			} else if name == ".codex" {
+			} else if name == ".codex" || live == "chain" && name == "spare" {
 				reply(`{"method":"thread/settings/updated","params":{"threadId":%q,"threadSettings":{"effort":"high"}}}`, testThread)
 				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`, testThread)
-			} else if strings.Contains(string(req.Params), testThread) && strings.Contains(string(req.Params), "Continue the interrupted task") {
+			} else if strings.Contains(string(req.Params), testThread) && strings.Contains(string(req.Params), `"input":[]`) {
 				_ = os.WriteFile(filepath.Join(home, "continue.json"), req.Params, 0600)
+				if live == "refresh" || live == "wrong-workspace" || live == "changed-login" {
+					previous := name
+					if live == "wrong-workspace" {
+						previous = "other"
+					}
+					reply(`{"id":42,"method":"account/chatgptAuthTokens/refresh","params":{"reason":"unauthorized","previousAccountId":%q}}`, previous)
+					continue
+				}
 				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"completed"}}}`, testThread)
 			}
 			continue
@@ -298,6 +362,22 @@ func TestContinuousFallback(t *testing.T) {
 			return
 		}
 	}
+}
+
+func (c *session) observeRequest(data []byte) {
+	var m message
+	if err := json.Unmarshal(data, &m); err != nil {
+		panic(err)
+	}
+	c.recordRequest(m, data)
+}
+
+func (c *session) observeResponse(data []byte) fallbackReason {
+	var m message
+	if err := json.Unmarshal(data, &m); err != nil {
+		panic(err)
+	}
+	return c.observeMessage(m)
 }
 
 func TestOnlyTerminalUsageTriggers(t *testing.T) {

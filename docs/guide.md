@@ -127,7 +127,7 @@ After confirmation, cx starts a new conversation with the note as its prompt. Au
 
 ## Automatic fallback (experimental)
 
-Every `cx` session starts with fallback enabled. Older `[fallback].enabled` and `[warmup].enabled` settings are ignored.
+Start a chat with plain `cx` to enable automatic switching during the session. The separate `cx resume` and `cx handoff` commands check quota at launch only. Older `[fallback].enabled` and `[warmup].enabled` settings are ignored.
 
 Set the percentage of quota **remaining** in either the five-hour or weekly window.
 
@@ -146,7 +146,7 @@ threshold_percent = 10
 
 Use a whole number from 0 through 80. Omitting the setting or using 0 keeps the existing behavior of waiting for exhaustion. With 10, cx looks for a distinct login with more than 10% left in every reported window. The threshold applies at launch and during supervised `cx` chats. Restart cx to pick up a change.
 
-During a chat, cx waits for a successful turn to finish before switching on a low quota reading. It resumes the same thread and waits for your next message. If no standby qualifies, the current account stays in use while it has quota. A long turn can still hit a hard usage limit, in which case the usual continuation behavior applies.
+During a chat, cx waits for a successful turn to finish before switching on a low quota reading. It keeps the same thread and waits for your next message. If no standby qualifies, the current account stays in use while it has quota. A long turn can still hit a hard usage limit, in which case the usual continuation behavior applies.
 
 Both groups share one fallback order. Moving a profile across a profile in the other group changes priority even when its displayed number stays the same.
 
@@ -154,11 +154,17 @@ For `cx`, `cx resume`, and `cx handoff`, a fully used quota window blocks the pr
 
 If the selected profile is blocked, cx saves the first distinct login with fresh availability in priority order. If none is available from cache, cx checks other eligible profiles live and stops if it cannot verify one. When the daemon is offline, plain `cx` also refreshes quota in the background during startup for multiple profiles.
 
-On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profiles in priority order. It skips duplicate emails, failed or stale readings, and exhausted accounts. It keeps the terminal open, resumes the same thread ID on the next eligible account, then sends a new continuation message. The failed turn stays in history. Review any interrupted external actions, since a model may repeat work. A network failure or ordinary rate limit does not trigger a switch. A mid-session switch leaves the saved selection unchanged.
+On a failed turn with Codex's `usageLimitExceeded` error, cx checks other profiles in priority order. It skips duplicate emails, failed or stale readings, and exhausted accounts. After switching, cx starts another turn with empty input. The model receives the conversation and prior tool results without an extra user message. The failed turn stays in history. Review interrupted external actions because the model may repeat work. Network errors and ordinary rate limits do not trigger a switch.
 
-This uses a local Unix socket, Codex's `--remote` interface and a hard link to the chat's JSONL file. The profiles must be on the same filesystem. The link persists, so future chat updates are visible in both profiles. Avoid opening the same chat in two sessions at once. Authentication stays separate. Profile-specific integrations can differ and running tools cannot move between servers.
+### How live switching works
 
-cx follows the chat on screen: after `/new` or `/resume`, fallback carries the newer chat. Pending requests, unavailable history, and incompatible resume settings can prevent a switch. If no profile can resume, cx leaves the original connection open. You can still [hand off a summary](#continue-work).
+When the current thread is the only one loaded, cx tries to change the ChatGPT login inside the running Codex app-server. It verifies the new email, workspace and thread before continuing. The terminal stays open and the saved profile selection stays unchanged. A request already in flight cannot move to another account.
+
+The running server keeps its original Codex home, local settings and tools. **Use trusted profiles and model providers.** The standby account's access token passes through cx in memory to that server. Codex manages the saved credentials in each profile. On a refresh request, cx asks Codex to renew the active profile's login and checks that the identity and workspace still match. After a live switch, manage sign-ins outside the chat with `cx login NAME` to avoid changing the original profile.
+
+If live switching is unavailable, another thread is loaded, or verification fails, cx tries to resume the same thread on a new app-server under the standby profile. Running tools cannot move between servers. If no standby works, cx keeps the original connection open unless a login change left the account uncertain. In that case it closes the connection to avoid sending requests under the wrong account.
+
+Both paths use Codex's `--remote` interface over a local Unix socket and hard-link the chat's JSONL file. The profiles must be on the same filesystem. The link persists, so future updates are visible in both profiles. Avoid opening the same chat twice. After `/new` or `/resume`, fallback follows the chat on screen. Pending requests, unavailable history and incompatible resume settings can prevent a switch. You can still [hand off a summary](#continue-work).
 
 ## Background daemon
 
@@ -233,7 +239,7 @@ The build writes binaries, installers, the npm tarball, and SHA-256 digests to `
 
 ### Verification limits
 
-Offline tests with Codex CLI 0.177.4 on macOS covered the terminal connection and resuming a linked thread in a second home. Simulated profiles covered a complete fallback. Live tests covered quota retrieval for one account and signed-out isolation with temporary homes.
+Offline tests with Codex CLI 0.177.4 on macOS covered the terminal connection and resuming a linked thread in a second home. An offline test with Codex CLI 0.180.0, synthetic logins and a local model endpoint covered a live switch after a simulated usage limit. The new account received the original request and the completed tool result. Live tests covered quota retrieval for one account and signed-out isolation with temporary homes.
 
 Live cross-account fallback, concurrent authenticated profiles, and uninterrupted ChatGPT Remote Control remain unverified. Explicitly deleting the original desktop login requests logout. The `desktop` label does not indicate pairing health.
 

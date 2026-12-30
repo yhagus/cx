@@ -48,9 +48,8 @@ func newSession(threshold int) *session {
 	return &session{threshold: threshold, pending: map[string]string{}, attempted: map[string]bool{}}
 }
 
-func (c *session) observeRequest(data []byte) {
-	var m message
-	if json.Unmarshal(data, &m) != nil || len(m.ID) == 0 || m.Method == "" {
+func (c *session) recordRequest(m message, data []byte) {
+	if len(m.ID) == 0 || m.Method == "" {
 		return
 	}
 	if m.Method == "initialize" {
@@ -114,9 +113,9 @@ func (c *session) observeQuota(data json.RawMessage, full bool) {
 }
 
 // Decide once per turn. A quota notification can arrive on either side of
-// completion, and only an interrupted turn needs a continuation message.
-func (c *session) observeResponse(data []byte) fallbackReason {
-	if c.recordResponse(data) {
+// completion, and only an interrupted turn needs another turn/start.
+func (c *session) observeMessage(m message) fallbackReason {
+	if c.recordResponse(m) {
 		return quotaExhausted
 	}
 	if c.betweenTurns && c.quota.atThreshold(time.Now(), c.threshold) {
@@ -126,11 +125,7 @@ func (c *session) observeResponse(data []byte) fallbackReason {
 	return stayConnected
 }
 
-func (c *session) recordResponse(data []byte) bool {
-	var m message
-	if json.Unmarshal(data, &m) != nil {
-		return false
-	}
+func (c *session) recordResponse(m message) bool {
 	if m.Method == "" {
 		id := string(m.ID)
 		method := c.pending[id]
@@ -273,7 +268,7 @@ func (c *session) resume(ctx context.Context, b *backend) (threadInfo, error) {
 	return resumed.Thread, nil
 }
 
-func (c *session) fallback(ctx context.Context, s *state, active string) (*backend, string, error) {
+func (c *session) fallback(ctx context.Context, s *state, active string, running *backend, notify func([]byte) error) (*backend, string, error) {
 	if len(c.init) == 0 || c.thread.ID == "" {
 		return nil, "", errors.New("cannot switch before the chat has started")
 	}
@@ -288,7 +283,11 @@ func (c *session) fallback(ctx context.Context, s *state, active string) (*backe
 	if err != nil || owner == "" {
 		return nil, "", errors.New("cannot verify active account")
 	}
+	if running.external != nil && running.external.loginHash != loginHash(owner) {
+		return nil, "", errors.New("active profile login changed")
+	}
 	c.attempted[strings.ToLower(owner)] = true
+	var loginErr error
 	for _, a := range current.Accounts {
 		if a.Name == active || ctx.Err() != nil {
 			continue
@@ -299,7 +298,7 @@ func (c *session) fallback(ctx context.Context, s *state, active string) (*backe
 			continue
 		}
 		c.attempted[key] = true
-		undo, err := c.thread.link(s.profile(active), s.profile(a.Name))
+		undo, err := c.thread.link(s.profile(running.profile), s.profile(a.Name))
 		if err != nil {
 			s.report(a.Name, "cannot link session file")
 			continue
@@ -308,6 +307,14 @@ func (c *session) fallback(ctx context.Context, s *state, active string) (*backe
 			undo()
 			s.report(a.Name, fmt.Sprintf("share settings: %v", err))
 			continue
+		}
+		if loginErr == nil {
+			var switched bool
+			switched, loginErr = running.switchLogin(ctx, current, row, c.thread.ID, notify)
+			if switched {
+				c.quota = limits{}
+				return running, a.Name, nil
+			}
 		}
 		b, err := s.startServer(ctx, a.Name)
 		if err != nil {
@@ -326,13 +333,17 @@ func (c *session) fallback(ctx context.Context, s *state, active string) (*backe
 		undo()
 		s.report(a.Name, fmt.Sprintf("resume failed: %v", err))
 	}
+	if loginErr != nil {
+		return nil, "", loginErr
+	}
 	return nil, "", errors.New("no standby profile could resume this chat")
 }
 
 func (c *session) continuation() []byte {
 	params := map[string]any{
 		"threadId": c.thread.ID,
-		"input":    []map[string]string{{"type": "text", "text": "Continue the interrupted task from this conversation. Check what already completed before taking further action. Do not repeat completed actions."}},
+		// Reuse the interrupted turn's history without adding a user message.
+		"input": []any{},
 	}
 	if c.settings.ReasoningEffort != "" {
 		params["effort"] = c.settings.ReasoningEffort

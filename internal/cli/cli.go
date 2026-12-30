@@ -17,7 +17,7 @@ import (
 	"github.com/yhagus/cx/internal/preferences"
 )
 
-const version = "1.7.0"
+const version = "1.8.0"
 
 const help = `cx ` + version + ` · Codex profiles
 

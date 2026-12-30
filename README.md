@@ -6,12 +6,12 @@ Switch between Codex accounts without signing out. Works on macOS, Linux, and Wi
 
 - **Profiles** — Keep separate logins and reuse your desktop settings, skills, and agents.
 - **Quota dashboard** — Compare remaining quota and reset times across accounts with `cx dashboard`.
-- **[Automatic fallback](docs/guide.md#automatic-fallback-experimental) (experimental)** — Continue the same chat on another account when you hit a usage limit, or set a remaining-quota threshold (0–80%) to switch between turns.
+- **[Automatic fallback](docs/guide.md#automatic-fallback-experimental) (experimental)** — Switch accounts in the same chat after a usage limit, or set a remaining-quota threshold (0–80%) to switch between turns. cx keeps the thread loaded when supported.
 - **[Resume or hand off](docs/guide.md#continue-work)** — Reopen a thread from any profile in the current directory, or start a new chat with just a summary.
 - **[Project MCP servers](docs/guide.md#project-mcp-servers)** — Load servers from `.mcp.json` after reviewing and approving the file.
 - **[Background warm-up](docs/guide.md#background-daemon)** — Optionally refresh quota and warm up standby accounts with `cx start`. Warm-up consumes quota.
 
-**Use only trusted profiles.** Fallback is on by default. Both fallback and cross-profile resume share the full chat, including tool results and future updates. cx also copies your desktop `config.toml`, including any secrets in it.
+**Use only trusted profiles and model providers.** Fallback is on by default. Live switching passes the standby access token to the running Codex server in memory. Both fallback and cross-profile resume share the full chat, including tool results and future updates. cx also copies your desktop `config.toml`, including any secrets in it.
 
 ## Quick start
 
