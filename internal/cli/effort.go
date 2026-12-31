@@ -12,32 +12,38 @@ import (
 
 // Seen records what cx last observed or wrote. An unchanged copy on an idle
 // profile must not undo a newer choice, even a return to the desktop default.
-type effortPreferences struct {
+type modelPreferences struct {
 	Model, Desktop, Effort string
 	Seen                   map[string]string
+	DesktopTier, Tier      string
+	SeenTiers              map[string]string
 }
 
-type effortSync struct {
-	effortPreferences
-	previous effortPreferences
-	newest   time.Time
+type preferenceSync struct {
+	modelPreferences
+	previous                 modelPreferences
+	newestEffort, newestTier time.Time
 }
 
-func (p *effortSync) save(root, name string) error {
+func (p *preferenceSync) save(root, name string) error {
 	if name != primary {
 		p.Seen[name] = p.Effort
+		p.SeenTiers[name] = p.Tier
 	}
-	data, err := json.Marshal(p.effortPreferences)
+	data, err := json.Marshal(p.modelPreferences)
 	if err != nil {
 		return err
 	}
 	return privatefile.Write(filepath.Join(root, "reasoning-effort.json"), data)
 }
 
-func loadEffort(root string, desktop profileSettings) (*effortSync, error) {
+func loadPreferences(root string, desktop profileSettings) (*preferenceSync, error) {
 	model, base := desktop.Model, desktop.Effort
-	p := effortPreferences{Model: model, Desktop: base, Effort: base, Seen: map[string]string{}}
-	var prev effortPreferences
+	p := modelPreferences{
+		Model: model, Desktop: base, Effort: base, Seen: map[string]string{},
+		DesktopTier: desktop.Tier, Tier: desktop.Tier, SeenTiers: map[string]string{},
+	}
+	var prev modelPreferences
 	data, err := os.ReadFile(filepath.Join(root, "reasoning-effort.json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -49,30 +55,47 @@ func loadEffort(root string, desktop profileSettings) (*effortSync, error) {
 		if prev.Model == model && prev.Desktop == base {
 			p.Effort = prev.Effort
 		}
+		if prev.Model == model && prev.DesktopTier == desktop.Tier && prev.SeenTiers != nil {
+			p.Tier = prev.Tier
+		}
 	}
 
-	return &effortSync{effortPreferences: p, previous: prev}, nil
+	return &preferenceSync{modelPreferences: p, previous: prev}, nil
 }
 
-func (p *effortSync) observe(name, dir string, src profileSettings) {
+func (p *preferenceSync) observe(name, dir string, src profileSettings) {
 	if src.Model != p.Model {
 		return
 	}
+	// Older snapshots have no tier history. Establish a baseline before
+	// accepting changes so a stale copy cannot opt users into priority.
+	p.SeenTiers[name] = src.Tier
+	lastTier, tracked := p.previous.SeenTiers[name]
+	tierChanged := tracked && p.previous.Model == p.Model && p.previous.DesktopTier == p.DesktopTier &&
+		src.Tier != "" && src.Tier != lastTier
+
 	p.Seen[name] = src.Effort
 	last, known := p.previous.Seen[name]
 	if !known {
 		// Import choices from versions that tracked only the desktop value.
 		marker, _ := os.ReadFile(filepath.Join(dir, ".cx-desktop-effort"))
 		last = string(marker)
-		if src.Effort == p.Desktop {
-			return
-		}
 	}
-	if src.Effort == "" || src.Effort == last || p.previous.Seen != nil && p.previous.Model != p.Model {
+	effortChanged := (known || src.Effort != p.Desktop) && (p.previous.Seen == nil || p.previous.Model == p.Model) &&
+		src.Effort != "" && src.Effort != last
+	if !tierChanged && !effortChanged {
 		return
 	}
-	if f, err := os.Stat(filepath.Join(dir, "config.toml")); err == nil && f.ModTime().After(p.newest) {
-		p.newest = f.ModTime()
+	f, err := os.Stat(filepath.Join(dir, "config.toml"))
+	if err != nil {
+		return
+	}
+	if tierChanged && f.ModTime().After(p.newestTier) {
+		p.newestTier = f.ModTime()
+		p.Tier = src.Tier
+	}
+	if effortChanged && f.ModTime().After(p.newestEffort) {
+		p.newestEffort = f.ModTime()
 		p.Effort = src.Effort
 	}
 }

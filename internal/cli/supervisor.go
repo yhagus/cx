@@ -167,10 +167,17 @@ type backend struct {
 }
 
 func (s *state) chatArgs(name string) []string {
-	if name == primary && s.desktopEffort != "" {
-		return append(slices.Clone(s.mcp.Args), "-c", fmt.Sprintf("model_reasoning_effort=%q", s.desktopEffort))
+	if name != primary {
+		return s.mcp.Args
 	}
-	return s.mcp.Args
+	args := slices.Clone(s.mcp.Args)
+	if s.desktopEffort != "" {
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", s.desktopEffort))
+	}
+	if s.desktopTier != "" {
+		args = append(args, "-c", fmt.Sprintf("service_tier=%q", s.desktopTier))
+	}
+	return args
 }
 
 func (s *state) chatServer(ctx context.Context, name string) *exec.Cmd {

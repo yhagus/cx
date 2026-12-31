@@ -70,9 +70,13 @@ func (s *state) shareSettings(name string) error {
 		if prefs.Effort != prefs.Desktop {
 			s.desktopEffort = prefs.Effort
 		}
+		s.desktopTier = ""
+		if prefs.Tier != prefs.DesktopTier {
+			s.desktopTier = prefs.Tier
+		}
 		return prefs.save(s.root, name)
 	}
-	data, err = keepProfileSettings(data, profile, config, prefs.Effort, local)
+	data, err = keepProfileSettings(data, profile, config, prefs.Effort, prefs.Tier, local)
 	if err != nil {
 		return err
 	}
@@ -101,15 +105,16 @@ func (s *state) shareSettings(name string) error {
 type profileSettings struct {
 	Model  string
 	Effort string `toml:"model_reasoning_effort"`
+	Tier   string `toml:"service_tier"`
 	Hooks  struct{ State map[string]map[string]any }
 }
 
-func (s *state) sharedPreferences(name string, desktop, current []byte) (*effortSync, map[string]map[string]any, error) {
+func (s *state) sharedPreferences(name string, desktop, current []byte) (*preferenceSync, map[string]map[string]any, error) {
 	var source profileSettings
 	if _, err := toml.Decode(string(desktop), &source); err != nil {
 		return nil, nil, errors.New("invalid desktop preferences")
 	}
-	p, err := loadEffort(s.root, source)
+	p, err := loadPreferences(s.root, source)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -178,12 +183,20 @@ func addHookApprovals(local map[string]map[string]any, src profileSettings, from
 	}
 }
 
-func keepProfileSettings(data []byte, profile string, desktop map[string]any, effort string, local map[string]map[string]any) ([]byte, error) {
+func keepProfileSettings(data []byte, profile string, desktop map[string]any, effort, tier string, local map[string]map[string]any) ([]byte, error) {
+	changed := false
+	if tier != "" && tier != desktop["service_tier"] {
+		desktop["service_tier"] = tier
+		changed = true
+	}
 	if effort != "" && effort != desktop["model_reasoning_effort"] {
 		desktop["model_reasoning_effort"] = effort
+		changed = true
+	}
+	if changed {
 		var buf bytes.Buffer
 		if err := toml.NewEncoder(&buf).Encode(desktop); err != nil {
-			return nil, fmt.Errorf("encode profile reasoning effort: %w", err)
+			return nil, fmt.Errorf("encode profile preferences: %w", err)
 		}
 		data = buf.Bytes()
 	}

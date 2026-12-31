@@ -329,3 +329,44 @@ func TestDesktopLaunchUsesSharedEffortWithoutRewritingDesktop(t *testing.T) {
 		t.Fatal("carried an override across models")
 	}
 }
+
+func TestSharedServiceTier(t *testing.T) {
+	const desktop = "model = 'a'\nservice_tier = 'priority'\nmodel_reasoning_effort = 'medium'\n"
+	s, path := withProfiles(t, desktop, "model = 'a'\nservice_tier = 'default'\n")
+	if got, _ := shareAndRead(t, s, path); got["service_tier"] != "priority" {
+		t.Fatal("stale profile overrode desktop on first sync")
+	}
+	if err := privatefile.Write(path, []byte("model = 'a'\nservice_tier = 'default'\nmodel_reasoning_effort = 'high'\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.shareSettings(primary); err != nil {
+		t.Fatal(err)
+	}
+	if args := s.chatArgs(primary); len(args) != 4 || args[1] != `model_reasoning_effort="high"` || args[3] != `service_tier="default"` {
+		t.Errorf("desktop args = %q", args)
+	}
+	if data, err := os.ReadFile(filepath.Join(s.profile(primary), "config.toml")); err != nil || string(data) != desktop {
+		t.Fatal("changed desktop config")
+	}
+	if err := edit("add", "spare"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spare := filepath.Join(s.profile("spare"), "config.toml")
+	if err := s.shareSettings("spare"); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if _, err := toml.DecodeFile(spare, &got); err != nil || got["service_tier"] != "default" {
+		t.Fatalf("spare config = %v, err = %v", got, err)
+	}
+	if err := privatefile.Write(spare, []byte("model = 'a'\nservice_tier = 'priority'\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := shareAndRead(t, s, path); got["service_tier"] != "priority" || got["model_reasoning_effort"] != "high" {
+		t.Fatalf("return to Fast mode = %v", got)
+	}
+}

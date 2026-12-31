@@ -27,6 +27,7 @@ type state struct {
 	root           string
 	project        string
 	desktopEffort  string
+	desktopTier    string
 	mcp            mcp.Config
 	prefs          preferences.Config
 }

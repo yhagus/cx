@@ -22,6 +22,7 @@ type threadResult struct {
 	ApprovalPolicy                json.RawMessage
 	Sandbox                       json.RawMessage
 	ReasoningEffort               string
+	ServiceTier                   json.RawMessage
 	ActivePermissionProfile       *struct{ ID string }
 }
 
@@ -58,7 +59,7 @@ func (c *session) recordRequest(m message, data []byte) {
 	if m.Method == "turn/start" {
 		var turn struct {
 			ThreadID, Model, Cwd, Effort, ApprovalsReviewer, Permissions string
-			ApprovalPolicy, SandboxPolicy                                json.RawMessage
+			ApprovalPolicy, SandboxPolicy, ServiceTier                   json.RawMessage
 		}
 		if json.Unmarshal(m.Params, &turn) == nil && turn.ThreadID == c.thread.ID {
 			c.betweenTurns = false
@@ -71,6 +72,9 @@ func (c *session) recordRequest(m message, data []byte) {
 			}
 			if turn.Effort != "" {
 				c.settings.ReasoningEffort = turn.Effort
+			}
+			if len(turn.ServiceTier) > 0 {
+				c.settings.ServiceTier = turn.ServiceTier
 			}
 			if turn.ApprovalsReviewer != "" {
 				c.settings.ApprovalsReviewer = turn.ApprovalsReviewer
@@ -155,10 +159,18 @@ func (c *session) recordResponse(m message) bool {
 	if m.Method == "thread/settings/updated" {
 		var update struct {
 			ThreadID       string
-			ThreadSettings struct{ Effort string }
+			ThreadSettings struct {
+				Effort      string
+				ServiceTier json.RawMessage
+			}
 		}
-		if json.Unmarshal(m.Params, &update) == nil && update.ThreadID != "" && update.ThreadID == c.thread.ID && update.ThreadSettings.Effort != "" {
-			c.settings.ReasoningEffort = update.ThreadSettings.Effort
+		if json.Unmarshal(m.Params, &update) == nil && update.ThreadID != "" && update.ThreadID == c.thread.ID {
+			if update.ThreadSettings.Effort != "" {
+				c.settings.ReasoningEffort = update.ThreadSettings.Effort
+			}
+			if len(update.ThreadSettings.ServiceTier) > 0 {
+				c.settings.ServiceTier = update.ThreadSettings.ServiceTier
+			}
 		}
 		return false
 	}
@@ -249,6 +261,9 @@ func (c *session) resume(ctx context.Context, b *backend) (threadInfo, error) {
 		return threadInfo{}, errors.New("unsupported sandbox")
 	}
 	params := map[string]any{"threadId": c.thread.ID, "cwd": c.settings.Cwd, "model": c.settings.Model, "approvalPolicy": c.settings.ApprovalPolicy, "approvalsReviewer": c.settings.ApprovalsReviewer, "sandbox": sandbox}
+	if len(c.settings.ServiceTier) > 0 {
+		params["serviceTier"] = c.settings.ServiceTier
+	}
 	if c.settings.ReasoningEffort != "" {
 		params["config"] = map[string]string{"model_reasoning_effort": c.settings.ReasoningEffort}
 	}
@@ -344,6 +359,9 @@ func (c *session) continuation() []byte {
 		"threadId": c.thread.ID,
 		// Reuse the interrupted turn's history without adding a user message.
 		"input": []any{},
+	}
+	if len(c.settings.ServiceTier) > 0 {
+		params["serviceTier"] = c.settings.ServiceTier
 	}
 	if c.settings.ReasoningEffort != "" {
 		params["effort"] = c.settings.ReasoningEffort

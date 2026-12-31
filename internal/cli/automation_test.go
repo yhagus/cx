@@ -178,7 +178,7 @@ func fakeServer() {
 					quota()
 				}
 			} else if name == ".codex" || live == "chain" && name == "spare" {
-				reply(`{"method":"thread/settings/updated","params":{"threadId":%q,"threadSettings":{"effort":"high"}}}`, testThread)
+				reply(`{"method":"thread/settings/updated","params":{"threadId":%q,"threadSettings":{"effort":"high","serviceTier":"priority"}}}`, testThread)
 				reply(`{"method":"turn/completed","params":{"threadId":%q,"turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded"}}}}`, testThread)
 			} else if strings.Contains(string(req.Params), testThread) && strings.Contains(string(req.Params), `"input":[]`) {
 				_ = os.WriteFile(filepath.Join(home, "continue.json"), req.Params, 0600)
@@ -350,8 +350,8 @@ func TestContinuousFallback(t *testing.T) {
 			}
 			for file, want := range map[string]string{"resume.json": `"config":{"model_reasoning_effort":"high"}`, "continue.json": `"effort":"high"`} {
 				data, err := os.ReadFile(filepath.Join(s.profile("spare"), file))
-				if err != nil || !strings.Contains(string(data), want) {
-					t.Errorf("%s missing high effort: %v", file, err)
+				if err != nil || !strings.Contains(string(data), want) || !strings.Contains(string(data), `"serviceTier":"priority"`) {
+					t.Errorf("%s missing high effort or priority tier: %s, %v", file, data, err)
 				}
 			}
 			if _, err := os.Stat(sessionPath(s.profile("broken"))); !os.IsNotExist(err) {
@@ -691,4 +691,29 @@ func TestNoStandbyAboveThreshold(t *testing.T) {
 	if got, err := s.chooseLaunchProfile(t.Context()); err != nil || got != s.Selected {
 		t.Fatal(got, err)
 	}
+}
+
+func TestFallbackServiceTierUpdates(t *testing.T) {
+	s := newSession(0)
+	s.observeRequest(packet("start", "thread/start", nil))
+	s.observeResponse([]byte(`{"id":"start","result":{"thread":{"id":"chat"},"serviceTier":"priority"}}`))
+	check := func(want string) {
+		t.Helper()
+		var request struct {
+			Params struct{ ServiceTier json.RawMessage }
+		}
+		if err := json.Unmarshal(s.continuation(), &request); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(request.Params.ServiceTier); got != want {
+			t.Errorf("continuation tier = %s, want %s", got, want)
+		}
+	}
+	check(`"priority"`)
+	s.observeRequest(packet("turn", "turn/start", map[string]string{"threadId": "chat", "serviceTier": "default"}))
+	s.observeResponse([]byte(`{"method":"thread/settings/updated","params":{"threadId":"helper","threadSettings":{"serviceTier":"priority"}}}`))
+	s.observeResponse([]byte(`{"method":"thread/settings/updated","params":{"threadId":"chat","threadSettings":{"effort":"high"}}}`))
+	check(`"default"`)
+	s.observeResponse([]byte(`{"method":"thread/settings/updated","params":{"threadId":"chat","threadSettings":{"serviceTier":null}}}`))
+	check("null")
 }

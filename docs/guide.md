@@ -87,7 +87,9 @@ Each new profile has its own Codex home under `~/.cx/profiles/`. Codex manages s
 
 Profiles use the same project directory. Before launching a secondary profile or switching to it during fallback, cx copies the entire desktop `~/.codex/config.toml` into the profile. This includes MCP server definitions, agent settings, hooks, plugins, model providers and **any secrets written directly in the file**. Keep tokens in environment variables when possible. The first time cx replaces a different config, it keeps the original as `config.toml.before-cx` in that profile. Set shared defaults in the desktop config.
 
-When you save a reasoning effort in a profile, cx applies it to subsequent launches and switches using the same model. If several profiles have changed since the last sync, the most recently modified config wins. Changing the desktop model or effort resets the shared default. cx records the last observed values in `~/.cx/reasoning-effort.json` and leaves the desktop config untouched. A one-turn effort override does not change the saved default.
+cx shares saved reasoning effort and service tier (Fast or Standard mode) across profiles using the same model. On the first sync after upgrading, cx uses the desktop `service_tier`. After that, the most recently modified profile that changed each setting wins. Changing a desktop setting resets that preference. Changing the desktop model resets both.
+
+cx stores the last observed values in `~/.cx/reasoning-effort.json` and leaves the desktop config untouched. Fallback carries the active chat’s service tier and effort into the resumed chat. Turn overrides do not change the saved defaults.
 
 Codex records hook decisions by file path. When a secondary profile uses the same `hooks.json` file as the desktop, cx can reuse approval hashes from the desktop or another registered profile linked to that file. Existing local decisions take precedence. Codex checks the hashes and can ask again when a hook changes. Separate copies of the file require their own approval.
 
